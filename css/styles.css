@@ -136,3 +136,4 @@ textarea.input { padding: 10px 12px; resize: vertical; min-height: 84px; }
 .hist-item { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 160px; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 30; }
+.behind { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--accent); color: var(--on-accent); }

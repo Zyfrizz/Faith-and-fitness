@@ -53,6 +53,47 @@ test.describe('Today', () => {
   });
 });
 
+test.describe('Bible reading catch-up', () => {
+  test.beforeEach(async ({ page }) => {
+    await finishSetup(page, 'Faith');
+    // Pretend the reading plan started two days ago and nothing was read.
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('faith-fitness-v1'));
+      const d = new Date(); d.setDate(d.getDate() - 2);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      s.reading = { 'Bible in a year': { start: key, read: [] } };
+      localStorage.setItem('faith-fitness-v1', JSON.stringify(s));
+    });
+    await page.reload();
+  });
+
+  test('missed readings wait until they are read', async ({ page }) => {
+    await expect(page.getByTestId('behind')).toHaveText('2 days behind');
+    await expect(page.getByRole('button', { name: 'Mark Bible reading' })).toBeVisible();
+
+    await page.getByRole('button', { name: /^Bible reading/ }).click();
+    const sheet = page.getByRole('dialog');
+    await expect(sheet.getByRole('button', { name: /^Mark .* read$/ })).toHaveCount(3);
+    await expect(sheet).toContainText('Genesis 1');
+    await sheet.getByRole('button', { name: /^Mark Genesis 1-\d+ read$/ }).click();
+    await expect(sheet.getByRole('button', { name: /^Mark .* read$/ })).toHaveCount(2);
+    await expect(page.getByTestId('behind')).toHaveText('1 day behind');
+    await sheet.getByRole('button', { name: 'Close' }).click();
+
+    // The checkbox marks the oldest reading first.
+    await page.getByRole('button', { name: 'Mark Bible reading' }).click();
+    await expect(page.getByTestId('behind')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Mark Bible reading' })).toBeVisible();
+    await page.getByRole('button', { name: 'Mark Bible reading' }).click();
+    await expect(page.getByRole('button', { name: 'Unmark Bible reading' })).toBeVisible();
+
+    await page.getByRole('button', { name: /^Bible reading/ }).click();
+    await expect(page.getByTestId('caught-up')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Unmark Bible reading' })).toBeVisible();
+  });
+});
+
 test.describe('Plan and Goals', () => {
   test.beforeEach(async ({ page }) => finishSetup(page));
 

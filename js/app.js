@@ -1,9 +1,9 @@
 // Faith & Fitness: the whole user interface.
 // The app renders HTML strings from the current state and handles clicks
 // through `data-act` attributes, so there is no framework to learn.
-import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.1';
-import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.1';
-import { VERSES, QUOTES, REFLECTION_PROMPTS, PREMADE, EQUIPMENT, THEMES, readingFor } from './content.js?v=1.1';
+import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.2';
+import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.2';
+import { VERSES, QUOTES, REFLECTION_PROMPTS, PREMADE, EQUIPMENT, THEMES, readingFor } from './content.js?v=1.2';
 
 const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -23,7 +23,7 @@ const ui = {
 // ---------- helpers ----------
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Bump this and the ?v= tags in index.html and the imports when releasing, so browsers load the new files.
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 const persist = () => save(S);
 const set = patch => { Object.assign(ui, patch); render(); };
 const update = fn => { fn(S); persist(); render(); };
@@ -71,10 +71,63 @@ function itemsFor(key) {
   const plan = ensurePlan();
   return plan[weekdayIndex(key)].filter(b => b.kind !== 'work').map(b => {
     let note = '', label = b.label;
-    if (b.kind === 'bible') note = readingFor(S.goals.readingPlan, Math.max(0, daysBetween(S.planStart, key)));
+    if (b.kind === 'bible') {
+      if (key === today()) { const due = readingsDue(); note = due.length ? readingLabel(due[0]) : `Caught up: ${readingLabel(Math.max(0, daysBetween(readingState().start, key)))}`; }
+      else note = readingFor(S.goals.readingPlan, Math.max(0, daysBetween(readingState().start, key)));
+    }
     if (b.kind === 'workout') { const w = workoutForBlock(b, key); label = `Workout: ${w.name}`; note = `${w.items.length} exercises`; }
     return { id: b.id, kind: b.kind, label, area: b.area, note };
   });
+}
+
+// ---------- bible reading progress ----------
+// Readings wait for you: a missed day stays on your list until you mark it read.
+function readingState() {
+  const plan = S.goals.readingPlan;
+  if (!S.reading[plan]) {
+    // The first plan starts on setup day. A plan you switch to later starts the day you pick it.
+    const first = !Object.keys(S.reading).length;
+    const start = first && S.planStart ? S.planStart : today();
+    const read = [];
+    // Older saves: count past days where the Bible task was checked.
+    if (first) Object.entries(S.days).forEach(([k, rec]) => {
+      const it = rec.items?.find(i => i.kind === 'bible');
+      if (it && rec.done[it.id] && !rec.reads) read.push(Math.max(0, daysBetween(start, k)));
+    });
+    S.reading[plan] = { start, read: [...new Set(read)] };
+  }
+  return S.reading[plan];
+}
+// Readings due up to today that are not read yet, oldest first.
+function readingsDue(key = today()) {
+  const st = readingState();
+  const upTo = Math.max(0, daysBetween(st.start, key));
+  const due = [];
+  for (let n = 0; n <= upTo; n++) if (!st.read.includes(n)) due.push(n);
+  return due;
+}
+const readingLabel = n => readingFor(S.goals.readingPlan, n);
+function behindText(due) {
+  const behind = due.length - (due.includes(Math.max(0, daysBetween(readingState().start, today()))) ? 1 : 0);
+  return behind > 0 ? `${behind} day${behind > 1 ? 's' : ''} behind` : '';
+}
+function markRead(n) {
+  const st = readingState();
+  if (!st.read.includes(n)) st.read.push(n);
+  const rec = dayRecord(today());
+  (rec.reads ||= []).push(n);
+}
+function unmarkLastRead() {
+  const rec = dayRecord(today());
+  const n = rec.reads?.pop();
+  if (n === undefined) return;
+  const st = readingState();
+  st.read = st.read.filter(x => x !== n);
+}
+// The Bible task counts as done once you are caught up.
+function syncBibleDone(rec, items) {
+  const it = items.find(i => i.kind === 'bible');
+  if (it) rec.done[it.id] = readingsDue().length === 0;
 }
 
 function dayRecord(key) {
@@ -87,7 +140,9 @@ function syncToday() {
   const key = today();
   const rec = dayRecord(key);
   const items = itemsFor(key).map(({ id, kind, label, area, note }) => ({ id, kind, label, area, note }));
-  if (JSON.stringify(items) !== JSON.stringify(rec.items)) { rec.items = items; persist(); }
+  const wasDone = JSON.stringify(rec.done);
+  syncBibleDone(rec, items);
+  if (JSON.stringify(items) !== JSON.stringify(rec.items) || wasDone !== JSON.stringify(rec.done)) { rec.items = items; persist(); }
   return { rec, items };
 }
 
@@ -120,7 +175,7 @@ function viewToday() {
     <div class="list" role="list">
       ${items.map(i => { const d = !!rec.done[i.id]; return `<div class="task" role="listitem">
         <button class="check" data-act="toggleDone" data-arg="${esc(i.id)}" aria-label="${d ? 'Unmark' : 'Mark'} ${esc(i.label)}" aria-pressed="${d}"><span class="box${d ? ' on' : ''}">${d ? '\u2713' : ''}</span></button>
-        <button class="open" data-act="openTask" data-arg="${esc(i.id)}"><span class="${d ? 'done-text' : ''}">${esc(i.label)}</span><span style="display:flex;align-items:center;gap:8px"><span class="area">${esc(i.area)}</span>${icon.chev}</span></button>
+        <button class="open" data-act="openTask" data-arg="${esc(i.id)}"><span class="${d ? 'done-text' : ''}">${esc(i.label)}${i.kind === 'bible' && behindText(readingsDue()) ? ` <span class="behind" data-testid="behind">${behindText(readingsDue())}</span>` : ''}</span><span style="display:flex;align-items:center;gap:8px"><span class="area">${esc(i.area)}</span>${icon.chev}</span></button>
       </div>`; }).join('')}
       ${items.length ? '' : '<p class="muted">Nothing planned today. Add blocks in Plan.</p>'}
     </div>
@@ -135,7 +190,16 @@ function taskSheet(id) {
   if (!item) return '';
   const d = !!rec.done[id];
   let body = '';
-  if (item.kind === 'bible') body = `<p class="body">Today's reading: <strong>${esc(item.note)}</strong><br><span class="muted">Plan: ${esc(S.goals.readingPlan)}</span></p>`;
+  if (item.kind === 'bible') {
+    const due = readingsDue();
+    const bt = behindText(due);
+    body = due.length
+      ? `<p class="body">${bt ? `You're <strong>${bt}</strong>. Read these in order to catch up:` : "Today's reading:"}</p>
+        <div class="list">${due.map(n => `<div class="hist-item row-between"><span><strong>${esc(readingLabel(n))}</strong><br><span class="muted small">Day ${n + 1}${n === due[due.length - 1] && !bt.startsWith(String(due.length)) ? ', today' : ''}</span></span>
+          <button class="btn secondary" style="min-height:36px" data-act="readOne" data-arg="${n}" aria-label="Mark ${esc(readingLabel(n))} read">Mark read</button></div>`).join('')}</div>
+        <p class="muted small">Plan: ${esc(S.goals.readingPlan)}</p>`
+      : `<p class="body" data-testid="caught-up">\u2713 You're caught up. Today's reading is done.</p><p class="muted small">Plan: ${esc(S.goals.readingPlan)}</p>`;
+  }
   if (item.kind === 'prayer') body = '<p class="body">Take a few quiet minutes to pray.</p>';
   if (item.kind === 'workout') {
     const block = ensurePlan()[weekdayIndex(key)].find(b => b.id === id);
@@ -159,7 +223,7 @@ function taskSheet(id) {
   }
   if (item.kind === 'custom') body = '<p class="body">Your own block.</p>';
   return sheetWrap(`<div class="label">${esc(item.area)}</div><h2>${esc(item.label)}</h2>${body}
-    <button class="btn" data-act="toggleDone" data-arg="${esc(id)}" data-close="1">${d ? 'Mark not done' : 'Mark done'}</button>`);
+    ${item.kind === 'bible' && readingsDue().length ? '' : `<button class="btn" data-act="toggleDone" data-arg="${esc(id)}" data-close="1">${d ? 'Mark not done' : 'Mark done'}</button>`}`);
 }
 
 // ---------- plan ----------
@@ -450,7 +514,13 @@ const actions = {
   closeSheet: () => set({ sheet: null }),
   openAsk: () => set({ sheet: 'ask:' }),
   quoteIdx: n => set({ quoteIdx: Number(n) }),
-  toggleDone: id => update(() => { const r = dayRecord(today()); r.done[id] = !r.done[id]; }),
+  toggleDone: id => update(() => {
+    const r = dayRecord(today());
+    const it = r.items.find(i => i.id === id);
+    if (it?.kind === 'bible') { const due = readingsDue(); if (due.length) markRead(due[0]); else unmarkLastRead(); syncBibleDone(r, r.items); return; }
+    r.done[id] = !r.done[id];
+  }),
+  readOne: n => update(() => { markRead(Number(n)); const r = dayRecord(today()); syncBibleDone(r, r.items); }),
   openTask: id => set({ sheet: 'task:' + id }),
   energy: n => update(() => { dayRecord(today()).answers.energy = Number(n); }),
   goWorkouts: () => set({ tab: 'workouts', wtab: 'pre', sheet: null }),
@@ -477,7 +547,7 @@ const actions = {
   },
   rebuild: () => {
     const first = !S.setupDone;
-    update(s => { s.plan = first ? buildPlan(s.goals, s.mode) : mergePlan(s.plan, s.goals, s.mode, s.planHidden); s.setupDone = true; if (first) s.planStart = todayKey(); });
+    update(s => { s.plan = first ? buildPlan(s.goals, s.mode) : mergePlan(s.plan, s.goals, s.mode, s.planHidden); s.setupDone = true; if (first) { s.planStart = todayKey(); s.reading = {}; } });
     set({ view: null, tab: first ? 'today' : 'plan' });
     toastMsg(first ? 'Your plan is ready' : 'Plan updated. Your changes were kept');
   },

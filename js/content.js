@@ -68,7 +68,7 @@ export function readingFor(plan, n) {
   }
   if (plan === 'New Testament') return NT_CHAPTERS[n % NT_CHAPTERS.length];
   if (plan === 'Psalms and Proverbs') return `Psalm ${(n % 150) + 1} and Proverbs ${(n % 31) + 1}`;
-  return `Today's reading from ${plan}`;
+  return `Day ${n + 1} of ${plan}`;
 }
 
 function joinRange(chs) {
