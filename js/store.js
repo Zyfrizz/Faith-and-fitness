@@ -46,6 +46,7 @@ export function defaultState() {
       restDays: [6]
     },
     plan: null,
+    planHidden: [[], [], [], [], [], [], []],
     planStart: todayKey(),
     workouts: [],
     days: {}

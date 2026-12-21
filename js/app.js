@@ -2,7 +2,7 @@
 // The app renders HTML strings from the current state and handles clicks
 // through `data-act` attributes, so there is no framework to learn.
 import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js';
-import { buildPlan, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js';
+import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js';
 import { VERSES, QUOTES, REFLECTION_PROMPTS, PREMADE, EQUIPMENT, THEMES, readingFor } from './content.js';
 
 const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
@@ -218,7 +218,7 @@ function viewGoals() {
       <input type="time" aria-label="${DAY_NAMES[i]} end" value="${esc(w.end)}" data-in="work" data-arg="${i}|end" data-key="work-${i}-e">` : '<span class="muted small">Not working</span>'}</div>`).join('')}
       <button class="btn secondary" style="min-height:40px;align-self:flex-start;font-size:13px" data-act="copyWork">Copy first work day's hours to all work days</button></div>`)}
     ${group('Rest days (pick any)', 'Your time', `<div class="chips">${DAY_SHORT.map((n, i) => chip(n, G.restDays.includes(i), 'restToggle', i, `aria-label="${DAY_NAMES[i]}"`)).join('')}</div>`)}
-    <button class="btn" data-act="rebuild">${welcome ? 'Build my Plan' : 'Save and rebuild my Plan'}</button>
+    <button class="btn" data-act="rebuild">${welcome ? 'Build my Plan' : 'Save and update my Plan'}</button>
     <p class="muted small" style="margin-top:-6px">${welcome ? 'You can change any of this later in Settings.' : 'Rebuilding replaces your weekly schedule with a fresh one from these goals. You can still edit any day after.'}</p>
   </main>`;
 }
@@ -242,7 +242,7 @@ function viewSettings() {
     <button class="back" data-act="closeSettings">${icon.back}Back</button>
     <h1>Settings</h1>
     <div class="field"><span>Theme</span><div class="swatches">${Object.entries(THEMES).map(([k, t]) => `<button class="${S.theme === k ? 'on' : ''}" data-act="theme" data-arg="${k}" aria-pressed="${S.theme === k}" aria-label="${t.name} theme"><span class="dot" style="background:${t.swatch}"></span>${t.name}</button>`).join('')}</div></div>
-    <div class="field"><span>Spirit content</span>${seg([['Faith', S.mode === 'faith', 'mode', 'faith'], ['Motivation', S.mode === 'motivation', 'mode', 'motivation'], ['Both', S.mode === 'both', 'mode', 'both']], 3)}<span class="muted small">${modeHelp()} Changing this rebuilds your Plan.</span></div>
+    <div class="field"><span>Spirit content</span>${seg([['Faith', S.mode === 'faith', 'mode', 'faith'], ['Motivation', S.mode === 'motivation', 'mode', 'motivation'], ['Both', S.mode === 'both', 'mode', 'both']], 3)}<span class="muted small">${modeHelp()} Changing this updates your Plan and keeps your own changes.</span></div>
     <div class="list">
       <button class="item" data-act="openGoals" data-arg="settings" style="padding:0 16px;justify-content:space-between;background:transparent"><span>Goals</span><span class="muted small">Edit</span></button>
     </div>
@@ -451,7 +451,7 @@ const actions = {
   openTask: id => set({ sheet: 'task:' + id }),
   energy: n => update(() => { dayRecord(today()).answers.energy = Number(n); }),
   goWorkouts: () => set({ tab: 'workouts', wtab: 'pre', sheet: null }),
-  mode: m => update(s => { s.mode = m; if (s.setupDone) s.plan = buildPlan(s.goals, m); }),
+  mode: m => update(s => { s.mode = m; if (s.setupDone) s.plan = mergePlan(s.plan, s.goals, m, s.planHidden); }),
   startSetup: () => set({ view: 'goals' }),
   theme: t => update(s => { s.theme = t; }),
   // goals
@@ -474,21 +474,26 @@ const actions = {
   },
   rebuild: () => {
     const first = !S.setupDone;
-    update(s => { s.plan = buildPlan(s.goals, s.mode); s.setupDone = true; if (first) s.planStart = todayKey(); });
+    update(s => { s.plan = first ? buildPlan(s.goals, s.mode) : mergePlan(s.plan, s.goals, s.mode, s.planHidden); s.setupDone = true; if (first) s.planStart = todayKey(); });
     set({ view: null, tab: first ? 'today' : 'plan' });
-    toastMsg(first ? 'Your plan is ready' : 'Plan rebuilt from your goals');
+    toastMsg(first ? 'Your plan is ready' : 'Plan updated. Your changes were kept');
   },
   // plan
   pday: i => set({ pday: Number(i) }),
   openBlock: id => set({ sheet: 'block:' + id }),
-  removeBlock: id => update(s => { s.plan[ui.pday] = s.plan[ui.pday].filter(b => b.id !== id); }),
+  removeBlock: id => update(s => {
+    const b = s.plan[ui.pday].find(x => x.id === id);
+    const k = b && keyOf(b);
+    if (k) (s.planHidden[ui.pday] ||= []).push(k);
+    s.plan[ui.pday] = s.plan[ui.pday].filter(x => x.id !== id);
+  }),
   addBlock: arg => update(s => {
     const [kind, label, area] = arg.split('|');
     const day = s.plan[ui.pday];
     const last = day.length ? Math.max(...day.map(b => toMinutes(b.time))) : 420;
     day.push(newBlock(kind, kind === 'skill' ? (s.goals.skills[0] || label) : label, area, toHM(Math.min(1425, last + 60))));
   }),
-  copyDay: () => { update(s => { const src = s.plan[ui.pday]; for (let d = 0; d < 5; d++) if (d !== ui.pday) s.plan[d] = src.map(b => newBlock(b.kind, b.label, b.area, b.time)); }); toastMsg(`Copied ${DAY_NAMES[ui.pday]} to every weekday`); },
+  copyDay: () => { update(s => { const src = s.plan[ui.pday]; for (let d = 0; d < 5; d++) if (d !== ui.pday) { s.plan[d] = src.map(b => ({ ...newBlock(b.kind, b.label, b.area, b.time), ...(keyOf(b) ? { auto: keyOf(b), edited: true } : {}), ...(b.workoutId ? { workoutId: b.workoutId } : {}) })); s.planHidden[d] = [...(s.planHidden[ui.pday] || [])]; } }); toastMsg(`Copied ${DAY_NAMES[ui.pday]} to every weekday`); },
   // workouts
   wtab: k => set({ wtab: k }),
   eq: k => set({ eq: k, exLimit: 40 }),
@@ -559,7 +564,7 @@ const inputs = {
   q: v => { ui.q = v; ui.exLimit = 40; render(); },
   typed: (v, key) => { ui.typed[key] = v; },
   answer: (v, field) => { dayRecord(today()).answers[field] = v; persist(); },
-  blockTime: (v, id) => { if (!/^\d{2}:\d{2}$/.test(v)) return; update(s => { const b = s.plan[ui.pday].find(x => x.id === id); if (b) b.time = v; }); },
+  blockTime: (v, id) => { if (!/^\d{2}:\d{2}$/.test(v)) return; update(s => { const b = s.plan[ui.pday].find(x => x.id === id); if (b) { b.time = v; b.edited = true; } }); },
   work: (v, arg) => { const [i, f] = arg.split('|'); if (v) { S.goals.work[Number(i)][f] = v; persist(); } },
   edName: v => { ui.editor.name = v; },
   importFile: async (_, __, el) => {

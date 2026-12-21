@@ -30,7 +30,7 @@ const newId = kind => `${kind}-${Date.now().toString(36)}-${(counter++).toString
 export function buildDay(goals, mode, d) {
   const faith = mode !== 'motivation', motivation = mode !== 'faith';
   const blocks = [];
-  const add = (min, kind, label, area) => blocks.push({ id: newId(kind), time: toHM(min), kind, label, area });
+  const add = (min, kind, label, area) => blocks.push({ id: newId(kind), time: toHM(min), kind, label, area, auto: autoKey({ kind, label }) });
   const work = goals.work[d];
   const rest = goals.restDays.includes(d);
   const morning = goals.workoutTime === 'morning';
@@ -53,8 +53,42 @@ export function buildPlan(goals, mode) {
   return DAY_NAMES.map((_, d) => buildDay(goals, mode, d));
 }
 
+// Which goal a generated block belongs to. Blocks the person added have no key.
+const AUTO_KINDS = ['workout', 'bible', 'prayer', 'reflection', 'work', 'skill', 'review'];
+export const autoKey = b => (b.kind === 'skill' ? `skill:${b.label}` : b.kind);
+// auto is null on blocks the person added. It is missing only on plans saved before this existed.
+export const keyOf = b => ('auto' in b ? b.auto : AUTO_KINDS.includes(b.kind) ? autoKey(b) : null);
+
+// Updates the plan after goals or mode change without losing the person's edits.
+// - Blocks they added stay, and so do workouts they assigned.
+// - Generated blocks they edited (time) keep their edit while the goal still exists.
+// - Generated blocks they removed stay removed.
+// - Untouched generated blocks follow the new goals. Ids are kept so today's checkmarks stay.
+// Plans saved before this existed have no edit flags, so every block in them counts as edited.
+export function mergePlan(oldPlan, goals, mode, hidden = []) {
+  if (!oldPlan) return buildPlan(goals, mode);
+  return DAY_NAMES.map((_, d) => {
+    const old = oldPlan[d] || [];
+    const gone = new Set(hidden[d] || []);
+    const fresh = buildDay(goals, mode, d).filter(b => !gone.has(b.auto));
+    const used = new Set();
+    const out = fresh.map(f => {
+      const o = old.find(b => !used.has(b) && keyOf(b) === f.auto);
+      if (!o) return f;
+      used.add(o);
+      const edited = o.edited ?? !('auto' in o);
+      // Work hours always come from the work schedule in Goals.
+      const keep = edited && f.kind !== 'work' ? { time: o.time, edited: true } : {};
+      return { ...f, id: o.id, ...(o.workoutId ? { workoutId: o.workoutId } : {}), ...keep };
+    });
+    // Also keep a workout the person assigned, even if that day is no longer a workout day.
+    const mine = old.filter(b => !used.has(b) && (keyOf(b) === null || (b.kind === 'workout' && b.workoutId)));
+    return sortBlocks([...out, ...mine]);
+  });
+}
+
 export const sortBlocks = blocks => [...blocks].sort((a, b) => toMinutes(a.time) - toMinutes(b.time));
 
 export function newBlock(kind, label, area, time) {
-  return { id: newId(kind), time, kind, label, area };
+  return { id: newId(kind), time, kind, label, area, auto: null };
 }

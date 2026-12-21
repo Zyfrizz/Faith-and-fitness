@@ -65,7 +65,7 @@ test.describe('Plan and Goals', () => {
     await expect(page.getByRole('button', { name: 'Change time for Evening review' })).toHaveText('10:15 PM');
   });
 
-  test('a custom skill is added and lands in the Plan after rebuilding', async ({ page }) => {
+  test('a custom skill is added and lands in the Plan after saving', async ({ page }) => {
     await page.getByRole('button', { name: 'Plan' }).click();
     await page.getByRole('button', { name: 'Edit goals' }).click();
     const skills = page.getByRole('region', { name: 'Skills to practice' });
@@ -73,7 +73,7 @@ test.describe('Plan and Goals', () => {
     await skills.getByPlaceholder('Your own skill, like Piano').fill('Piano');
     await skills.getByRole('button', { name: 'Add' }).click();
     await expect(skills.getByRole('button', { name: 'Piano' })).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: 'Save and rebuild my Plan' }).click();
+    await page.getByRole('button', { name: 'Save and update my Plan' }).click();
     await page.getByRole('button', { name: 'Monday', exact: true }).click();
     await expect(page.getByRole('main', { name: 'Plan' })).toContainText('Piano');
   });
@@ -82,9 +82,48 @@ test.describe('Plan and Goals', () => {
     await page.getByRole('button', { name: 'Plan' }).click();
     await page.getByRole('button', { name: 'Edit goals' }).click();
     await page.getByRole('button', { name: 'Wednesday: working' }).click();
-    await page.getByRole('button', { name: 'Save and rebuild my Plan' }).click();
+    await page.getByRole('button', { name: 'Save and update my Plan' }).click();
     await page.getByRole('button', { name: 'Wednesday', exact: true }).click();
     await expect(page.getByRole('main', { name: 'Plan' })).not.toContainText('Work until');
+  });
+});
+
+test.describe('Saving goals keeps my Plan changes', () => {
+  test.beforeEach(async ({ page }) => finishSetup(page));
+
+  test('edited times, removed blocks and added blocks survive a goals save', async ({ page }) => {
+    const plan = page.getByRole('main', { name: 'Plan' });
+    await page.getByRole('button', { name: 'Plan' }).click();
+    await page.getByRole('button', { name: 'Monday', exact: true }).click();
+    await page.getByRole('button', { name: 'Change time for Evening review' }).click();
+    await page.getByRole('dialog').locator('input[type="time"]').fill('22:15');
+    await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Remove Prayer' }).click();
+    await page.getByRole('button', { name: '+ Free time' }).click();
+
+    await page.getByRole('button', { name: 'Edit goals' }).click();
+    const skills = page.getByRole('region', { name: 'Skills to practice' });
+    await skills.getByRole('button', { name: '+ Custom' }).click();
+    await skills.getByPlaceholder('Your own skill, like Piano').fill('Piano');
+    await skills.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'Save and update my Plan' }).click();
+
+    await page.getByRole('button', { name: 'Monday', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Change time for Evening review' })).toHaveText('10:15 PM');
+    await expect(page.getByRole('button', { name: 'Remove Prayer' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Remove Free time' })).toHaveCount(1);
+    await expect(plan).toContainText('Piano');
+    // Other days still have prayer.
+    await page.getByRole('button', { name: 'Tuesday', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Remove Prayer' })).toHaveCount(1);
+  });
+
+  test("changing mode keeps today's checkmarks", async ({ page }) => {
+    await page.getByRole('button', { name: 'Mark Evening review' }).click();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('main', { name: 'Settings' }).getByRole('button', { name: 'Faith', exact: true }).click();
+    await page.getByRole('button', { name: 'Back' }).first().click();
+    await expect(page.getByRole('button', { name: 'Unmark Evening review' })).toBeVisible();
   });
 });
 
