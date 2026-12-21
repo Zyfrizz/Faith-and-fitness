@@ -1,0 +1,602 @@
+// Faith & Fitness: the whole user interface.
+// The app renders HTML strings from the current state and handles clicks
+// through `data-act` attributes, so there is no framework to learn.
+import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js';
+import { buildPlan, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js';
+import { VERSES, QUOTES, REFLECTION_PROMPTS, PREMADE, EQUIPMENT, THEMES, readingFor } from './content.js';
+
+const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+let S = load();
+let EX = [];
+let EX_BY_ID = new Map();
+
+const today = () => todayKey();
+const ui = {
+  tab: 'today', view: S.setupDone ? null : 'welcome', sheet: null,
+  wtab: 'lib', q: '', eq: 'mine', exLimit: 40, draft: [], editor: null, picking: false,
+  pday: weekdayIndex(today()), assignDay: weekdayIndex(today()),
+  progView: 'week', monthOff: 0, quoteIdx: 0, customOpen: {}, typed: {}, resetArmed: false, toast: ''
+};
+
+// ---------- helpers ----------
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const persist = () => save(S);
+const set = patch => { Object.assign(ui, patch); render(); };
+const update = fn => { fn(S); persist(); render(); };
+const dayOfYear = key => { const d = parseKey(key); return Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5); };
+const daysBetween = (a, b) => Math.round((parseKey(b) - parseKey(a)) / 864e5);
+const faith = () => S.mode !== 'motivation';
+const motivation = () => S.mode !== 'faith';
+const ensurePlan = () => { if (!S.plan) { S.plan = buildPlan(S.goals, S.mode); persist(); } return S.plan; };
+const exName = id => EX_BY_ID.get(id)?.name || id.replace(/_/g, ' ');
+const icon = {
+  gear: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  chev: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+  back: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>'
+};
+const chip = (label, on, act, arg = '', extra = '') =>
+  `<button class="chip${on ? ' on' : ''}" aria-pressed="${on}" data-act="${act}" data-arg="${esc(arg)}" ${extra}>${esc(label)}</button>`;
+const seg = (items, cols) =>
+  `<div class="seg" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr))">${items.map(([label, on, act, arg]) =>
+    `<button class="${on ? 'on' : ''}" aria-pressed="${on}" data-act="${act}" data-arg="${esc(arg)}">${esc(label)}</button>`).join('')}</div>`;
+
+function toastMsg(msg) {
+  ui.toast = msg; render();
+  clearTimeout(toastMsg.t);
+  toastMsg.t = setTimeout(() => { ui.toast = ''; render(); }, 2200);
+}
+
+// ---------- workouts ----------
+function allWorkouts() {
+  return [...S.workouts.map(w => ({ ...w, mine: true })), ...PREMADE.map(p => ({ id: p.id, name: p.name, items: p.items.map(exId => ({ exId, sets: 3, reps: 10, weight: 0, rest: 60 })) }))];
+}
+const workoutById = id => allWorkouts().find(w => w.id === id);
+function defaultWorkoutFor(key) {
+  const have = S.goals.equipment;
+  const fits = PREMADE.filter(p => p.equipment.some(e => have.includes(e)));
+  const pool = fits.length ? fits : PREMADE;
+  return workoutById(pool[dayOfYear(key) % pool.length].id);
+}
+function workoutForBlock(block, key) {
+  return (block.workoutId && workoutById(block.workoutId)) || defaultWorkoutFor(key);
+}
+
+// ---------- today ----------
+function itemsFor(key) {
+  const plan = ensurePlan();
+  return plan[weekdayIndex(key)].filter(b => b.kind !== 'work').map(b => {
+    let note = '', label = b.label;
+    if (b.kind === 'bible') note = readingFor(S.goals.readingPlan, Math.max(0, daysBetween(S.planStart, key)));
+    if (b.kind === 'workout') { const w = workoutForBlock(b, key); label = `Workout: ${w.name}`; note = `${w.items.length} exercises`; }
+    return { id: b.id, kind: b.kind, label, area: b.area, note };
+  });
+}
+
+function dayRecord(key) {
+  if (!S.days[key]) S.days[key] = { done: {}, answers: {}, items: [] };
+  return S.days[key];
+}
+
+// Keeps a copy of today's list so Progress can show past days even after the Plan changes.
+function syncToday() {
+  const key = today();
+  const rec = dayRecord(key);
+  const items = itemsFor(key).map(({ id, kind, label, area, note }) => ({ id, kind, label, area, note }));
+  if (JSON.stringify(items) !== JSON.stringify(rec.items)) { rec.items = items; persist(); }
+  return { rec, items };
+}
+
+const pickDaily = (list, key) => list[dayOfYear(key) % list.length];
+
+function viewToday() {
+  const { rec, items } = syncToday();
+  const done = items.filter(i => rec.done[i.id]).length;
+  const circ = 2 * Math.PI * 26, frac = items.length ? done / items.length : 0;
+  const key = today();
+  const showQuote = S.mode === 'motivation' || (S.mode === 'both' && ui.quoteIdx === 1);
+  const q = showQuote ? pickDaily(QUOTES, key) : pickDaily(VERSES, key);
+  const dateLabel = parseKey(key).toLocaleDateString(undefined, { weekday: 'long' });
+  return `<main class="screen" aria-label="Today">
+    <div class="row-between"><span class="muted">${S.mode === 'motivation' ? 'Mindset &amp; Fitness' : 'Faith &amp; Fitness'}</span>
+      <button class="icon-btn" data-act="openSettings" aria-label="Settings">${icon.gear}</button></div>
+    <div class="row-between">
+      <div><h1>${esc(dateLabel)}</h1><div class="muted" data-testid="done-count">${done} of ${items.length} done</div></div>
+      <svg class="ring" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="${done} of ${items.length} done">
+        <circle cx="32" cy="32" r="26" fill="none" stroke="var(--line)" stroke-width="7"/>
+        <circle cx="32" cy="32" r="26" fill="none" stroke="var(--accent)" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(circ * frac).toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 32 32)"/>
+      </svg>
+    </div>
+    <section class="card quote-card" aria-label="${showQuote ? 'Quote of the day' : 'Verse of the day'}">
+      <div class="row-between"><span class="label">${showQuote ? 'Quote of the day' : 'Verse of the day'}</span>
+        ${S.mode === 'both' ? `<span class="chips">${chip('Verse', !showQuote, 'quoteIdx', 0)}${chip('Quote', showQuote, 'quoteIdx', 1)}</span>` : ''}</div>
+      <div class="quote-text">\u201c${esc(q.text)}\u201d</div>
+      <div class="muted small">${esc(q.ref)}${showQuote ? '' : ' (KJV)'}</div>
+    </section>
+    <div class="list" role="list">
+      ${items.map(i => { const d = !!rec.done[i.id]; return `<div class="task" role="listitem">
+        <button class="check" data-act="toggleDone" data-arg="${esc(i.id)}" aria-label="${d ? 'Unmark' : 'Mark'} ${esc(i.label)}" aria-pressed="${d}"><span class="box${d ? ' on' : ''}">${d ? '\u2713' : ''}</span></button>
+        <button class="open" data-act="openTask" data-arg="${esc(i.id)}"><span class="${d ? 'done-text' : ''}">${esc(i.label)}</span><span style="display:flex;align-items:center;gap:8px"><span class="area">${esc(i.area)}</span>${icon.chev}</span></button>
+      </div>`; }).join('')}
+      ${items.length ? '' : '<p class="muted">Nothing planned today. Add blocks in Plan.</p>'}
+    </div>
+    <button class="ask" data-act="openAsk">Ask</button>
+  </main>`;
+}
+
+function taskSheet(id) {
+  const key = today();
+  const { rec, items } = syncToday();
+  const item = items.find(i => i.id === id);
+  if (!item) return '';
+  const d = !!rec.done[id];
+  let body = '';
+  if (item.kind === 'bible') body = `<p class="body">Today's reading: <strong>${esc(item.note)}</strong><br><span class="muted">Plan: ${esc(S.goals.readingPlan)}</span></p>`;
+  if (item.kind === 'prayer') body = '<p class="body">Take a few quiet minutes to pray.</p>';
+  if (item.kind === 'workout') {
+    const block = ensurePlan()[weekdayIndex(key)].find(b => b.id === id);
+    const w = workoutForBlock(block, key);
+    body = `<div class="list">${w.items.map(it => `<div class="hist-item"><span><strong>${esc(exName(it.exId))}</strong><br><span class="muted">${it.sets} x ${it.reps}${it.weight ? `, ${it.weight} lb` : ''}, rest ${it.rest} sec</span></span></div>`).join('')}</div>
+      <button class="btn secondary" data-act="goWorkouts">Change workout</button>`;
+  }
+  if (item.kind === 'skill') body = `<p class="body">Practice ${esc(item.label)} for about 30 minutes.</p>`;
+  if (item.kind === 'reflection') {
+    const q = pickDaily(QUOTES, key);
+    body = `<p class="body">\u201c${esc(q.text)}\u201d <span class="muted">${esc(q.ref)}</span></p>
+      <label class="field"><span>${esc(pickDaily(REFLECTION_PROMPTS, key))}</span>
+      <textarea class="input" data-in="answer" data-arg="reflection" data-key="answer-reflection">${esc(rec.answers.reflection || '')}</textarea></label>`;
+  }
+  if (item.kind === 'review') {
+    const e = rec.answers.energy || 0;
+    body = `<p class="body">How did today go?</p>
+      <div class="field"><span>Energy</span><div class="chips">${[1, 2, 3, 4, 5].map(n => chip(String(n), e === n, 'energy', n)).join('')}</div></div>
+      <label class="field"><span>One win from today</span>
+      <textarea class="input" data-in="answer" data-arg="review" data-key="answer-review">${esc(rec.answers.review || '')}</textarea></label>`;
+  }
+  if (item.kind === 'custom') body = '<p class="body">Your own block.</p>';
+  return sheetWrap(`<div class="label">${esc(item.area)}</div><h2>${esc(item.label)}</h2>${body}
+    <button class="btn" data-act="toggleDone" data-arg="${esc(id)}" data-close="1">${d ? 'Mark not done' : 'Mark done'}</button>`);
+}
+
+// ---------- plan ----------
+function viewPlan() {
+  const plan = ensurePlan();
+  const blocks = sortBlocks(plan[ui.pday]);
+  const addOpts = [['workout', 'Workout', 'Body'], ...(faith() ? [['bible', 'Bible reading', 'Spirit'], ['prayer', 'Prayer', 'Spirit']] : []),
+    ...(motivation() ? [['reflection', 'Reflection', 'Mindset']] : []), ['skill', 'Skill practice', 'Mind'], ['custom', 'Rest', 'Body'], ['custom', 'Free time', 'Other']];
+  return `<main class="screen" aria-label="Plan">
+    <div class="row-between"><h1>Plan</h1><button class="btn secondary" style="min-height:40px" data-act="openGoals" data-arg="plan">Edit goals</button></div>
+    <div class="days">${DAY_NAMES.map((n, i) => `<button class="${ui.pday === i ? 'on' : ''}" data-act="pday" data-arg="${i}" aria-label="${n}" aria-pressed="${ui.pday === i}"><span style="font-size:13px;font-weight:600">${DAY_SHORT[i]}</span><span style="font-size:11px;opacity:.75">${plan[i].length}</span></button>`).join('')}</div>
+    <div class="row-between"><strong>${DAY_NAMES[ui.pday]}${ui.pday === weekdayIndex(today()) ? ' (today)' : ''}</strong><span class="muted small">Tap a time to change it</span></div>
+    <div class="list">
+      ${blocks.map(b => `<div class="block"><button class="time" data-act="openBlock" data-arg="${esc(b.id)}" aria-label="Change time for ${esc(b.label)}">${formatTime(b.time)}</button>
+        <span style="flex:1;padding-left:14px;display:flex;flex-direction:column"><span>${esc(b.kind === 'workout' && b.workoutId ? 'Workout: ' + (workoutById(b.workoutId)?.name || '') : b.label)}</span><span class="area">${esc(b.area)}</span></span>
+        <button class="icon-btn" data-act="removeBlock" data-arg="${esc(b.id)}" aria-label="Remove ${esc(b.label)}" style="font-size:22px;color:var(--quiet)">\u00d7</button></div>`).join('')}
+      ${blocks.length ? '' : '<p class="muted">Nothing planned for this day.</p>'}
+    </div>
+    <div class="muted small">Add a block</div>
+    <div class="chips">${addOpts.map(([kind, label, area]) => `<button class="chip" data-act="addBlock" data-arg="${kind}|${label}|${area}">+ ${label}</button>`).join('')}</div>
+    <button class="btn secondary" data-act="copyDay">Copy ${DAY_NAMES[ui.pday]} to every weekday</button>
+  </main>`;
+}
+
+function blockSheet(id) {
+  const b = ensurePlan()[ui.pday].find(x => x.id === id);
+  if (!b) return '';
+  return sheetWrap(`<div class="label">${DAY_NAMES[ui.pday]} \u00b7 ${esc(b.area)}</div><h2>${esc(b.label)}</h2>
+    <label class="field"><span>Start time (type it or use the picker)</span>
+      <input class="input" type="time" style="font-size:20px;font-weight:600;min-height:52px" value="${esc(b.time)}" data-in="blockTime" data-arg="${esc(id)}" data-key="block-time"></label>
+    <button class="btn" data-act="closeSheet">Done</button>
+    <button class="btn secondary" data-act="removeBlock" data-arg="${esc(id)}" data-close="1">Remove this block</button>`);
+}
+
+// ---------- goals ----------
+function viewGoals() {
+  const G = S.goals;
+  const group = (title, area, inner) => `<section class="field" aria-label="${esc(title)}"><div class="row-between"><strong>${esc(title)}</strong><span class="muted small">${esc(area)}</span></div>${inner}</section>`;
+  const custom = (key, placeholder) => ui.customOpen[key] ? `<div style="display:flex;gap:6px"><label style="flex:1;display:flex"><span class="sr-only">${esc(placeholder)}</span>
+      <input class="input" placeholder="${esc(placeholder)}" value="${esc(ui.typed[key] || '')}" data-in="typed" data-arg="${key}" data-key="typed-${key}"></label>
+      <button class="btn" style="min-height:44px" data-act="addCustom" data-arg="${key}">Add</button></div>` : '';
+  const customChip = key => `<button class="chip custom" data-act="toggleCustom" data-arg="${key}">${ui.customOpen[key] ? 'Cancel' : '+ Custom'}</button>`;
+  const welcome = !S.setupDone;
+  return `<main class="screen" aria-label="Goals">
+    ${welcome ? '' : `<button class="back" data-act="closeGoals">${icon.back}Back</button>`}
+    <div><h1>${welcome ? 'Set your goals' : 'Goals'}</h1><p class="muted" style="margin:6px 0 0">What you want to work on. The app builds your weekly Plan from these answers.</p></div>
+    ${faith() ? group('Bible reading plan', 'Spirit', `<div class="chips">${G.readingPlans.map(p => chip(p, G.readingPlan === p, 'goal', 'readingPlan|' + p)).join('')}${customChip('plan')}</div>${custom('plan', 'Your own plan, like Gospel of John')}`) : ''}
+    ${faith() ? group('Daily prayer time', 'Spirit', `<div class="chips">${chip('Yes', G.prayer, 'goalBool', 'prayer|1')}${chip('No', !G.prayer, 'goalBool', 'prayer|0')}</div>`) : ''}
+    ${motivation() ? group('Daily reflection', 'Mindset', `<div class="chips">${chip('Yes', G.reflection, 'goalBool', 'reflection|1')}${chip('No', !G.reflection, 'goalBool', 'reflection|0')}</div>`) : ''}
+    ${group('Workouts per week', 'Body', `<div class="chips">${[1, 2, 3, 4, 5, 6].map(n => chip(String(n), G.workoutsPerWeek === n, 'goalNum', 'workoutsPerWeek|' + n)).join('')}</div>`)}
+    ${group('Best time to work out', 'Body', `<div class="chips">${[['morning', 'Morning'], ['lunch', 'Lunch'], ['evening', 'Evening']].map(([k, n]) => chip(n, G.workoutTime === k, 'goal', 'workoutTime|' + k)).join('')}</div>`)}
+    ${group('Workout length', 'Body', `<div class="chips">${[20, 35, 50].map(n => chip(n + ' min', G.workoutLength === n, 'goalNum', 'workoutLength|' + n)).join('')}</div>`)}
+    ${group('Equipment you have', 'Body', `<div class="chips">${EQUIPMENT.map(([k, n]) => chip(n, G.equipment.includes(k), 'goalToggle', 'equipment|' + k)).join('')}</div>`)}
+    ${group('Skills to practice', 'Mind', `<div class="chips">${G.skillOptions.map(s => chip(s, G.skills.includes(s), 'goalToggle', 'skills|' + s)).join('')}${customChip('skill')}</div>${custom('skill', 'Your own skill, like Piano')}`)}
+    ${group('Work schedule', 'Your time', `<div class="list" style="gap:6px">${G.work.map((w, i) => `<div class="work-row"><span class="day">${DAY_NAMES[i].slice(0, 3)}</span>
+      <button class="toggle${w.on ? ' on' : ''}" data-act="workToggle" data-arg="${i}" aria-pressed="${w.on}" aria-label="${DAY_NAMES[i]}: ${w.on ? 'working' : 'day off'}">${w.on ? 'Work' : 'Off'}</button>
+      ${w.on ? `<input type="time" aria-label="${DAY_NAMES[i]} start" value="${esc(w.start)}" data-in="work" data-arg="${i}|start" data-key="work-${i}-s"><span class="muted small">to</span>
+      <input type="time" aria-label="${DAY_NAMES[i]} end" value="${esc(w.end)}" data-in="work" data-arg="${i}|end" data-key="work-${i}-e">` : '<span class="muted small">Not working</span>'}</div>`).join('')}
+      <button class="btn secondary" style="min-height:40px;align-self:flex-start;font-size:13px" data-act="copyWork">Copy first work day's hours to all work days</button></div>`)}
+    ${group('Rest days (pick any)', 'Your time', `<div class="chips">${DAY_SHORT.map((n, i) => chip(n, G.restDays.includes(i), 'restToggle', i, `aria-label="${DAY_NAMES[i]}"`)).join('')}</div>`)}
+    <button class="btn" data-act="rebuild">${welcome ? 'Build my Plan' : 'Save and rebuild my Plan'}</button>
+    <p class="muted small" style="margin-top:-6px">${welcome ? 'You can change any of this later in Settings.' : 'Rebuilding replaces your weekly schedule with a fresh one from these goals. You can still edit any day after.'}</p>
+  </main>`;
+}
+
+function viewWelcome() {
+  return `<main class="screen" aria-label="Welcome" style="justify-content:center">
+    <h1 style="font-size:40px">Faith &amp; Fitness</h1>
+    <p class="muted">A daily plan for spirit, body and mind. Everything stays on this device.</p>
+    <div class="field"><span>What should fill the Spirit part of your day?</span>
+      ${seg([['Faith', S.mode === 'faith', 'mode', 'faith'], ['Motivation', S.mode === 'motivation', 'mode', 'motivation'], ['Both', S.mode === 'both', 'mode', 'both']], 3)}
+      <span class="muted small">${modeHelp()}</span></div>
+    <button class="btn" data-act="startSetup">Next: set my goals</button>
+  </main>`;
+}
+
+const modeHelp = () => ({ faith: 'Bible reading, prayer, and a verse of the day.', motivation: 'A quote of the day and a short reflection. The Spirit card becomes Mindset.', both: 'Verse and quote of the day, reading, prayer, and reflection.' }[S.mode]);
+
+// ---------- settings ----------
+function viewSettings() {
+  return `<main class="screen" aria-label="Settings">
+    <button class="back" data-act="closeSettings">${icon.back}Back</button>
+    <h1>Settings</h1>
+    <div class="field"><span>Theme</span><div class="swatches">${Object.entries(THEMES).map(([k, t]) => `<button class="${S.theme === k ? 'on' : ''}" data-act="theme" data-arg="${k}" aria-pressed="${S.theme === k}" aria-label="${t.name} theme"><span class="dot" style="background:${t.swatch}"></span>${t.name}</button>`).join('')}</div></div>
+    <div class="field"><span>Spirit content</span>${seg([['Faith', S.mode === 'faith', 'mode', 'faith'], ['Motivation', S.mode === 'motivation', 'mode', 'motivation'], ['Both', S.mode === 'both', 'mode', 'both']], 3)}<span class="muted small">${modeHelp()} Changing this rebuilds your Plan.</span></div>
+    <div class="list">
+      <button class="item" data-act="openGoals" data-arg="settings" style="padding:0 16px;justify-content:space-between;background:transparent"><span>Goals</span><span class="muted small">Edit</span></button>
+    </div>
+    <div class="field"><span>Your data</span>
+      <div class="chips"><button class="btn secondary" data-act="exportData">Export backup</button>
+      <label class="btn secondary" style="display:inline-flex;align-items:center;cursor:pointer">Import backup<input type="file" accept="application/json,.json" class="sr-only" data-in="importFile"></label></div>
+      <button class="btn link" data-act="reset">${ui.resetArmed ? 'Tap again to erase everything' : 'Reset all data'}</button>
+    </div>
+    <p class="muted small">Your data is saved only on this device. Export a backup before switching phones or clearing your browser.</p>
+  </main>`;
+}
+
+// ---------- workouts ----------
+function equipmentFilter() {
+  if (ui.eq === 'all') return () => true;
+  if (ui.eq === 'mine') return e => S.goals.equipment.includes(e.equipment);
+  return e => e.equipment === ui.eq;
+}
+function viewWorkouts() {
+  if (ui.editor && !ui.picking) return viewEditor();
+  const tabs = seg([['Library', ui.wtab === 'lib', 'wtab', 'lib'], ['Premade', ui.wtab === 'pre', 'wtab', 'pre'], ['My workouts', ui.wtab === 'mine', 'wtab', 'mine']], 3);
+  let body = '';
+  if (ui.wtab === 'lib') {
+    const qq = ui.q.trim().toLowerCase();
+    const f = equipmentFilter();
+    const shown = EX.filter(e => f(e) && (!qq || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(qq)));
+    const inSet = id => ui.picking && ui.editor ? ui.editor.items.some(x => x.exId === id) : ui.draft.includes(id);
+    body = `<label class="field"><span class="sr-only">Search exercises</span><input class="input" type="search" placeholder="Search ${EX.length || 800} exercises" value="${esc(ui.q)}" data-in="q" data-key="search"></label>
+      <div class="chips scroll">${[['mine', 'My equipment'], ['all', 'All'], ...EQUIPMENT].map(([k, n]) => chip(n, ui.eq === k, 'eq', k)).join('')}</div>
+      <div class="muted small" data-testid="lib-count">${EX.length ? `${shown.length} exercises` : 'Loading exercises\u2026'}</div>
+      <div class="list">${shown.slice(0, ui.exLimit).map(e => { const on = inSet(e.id); return `<div class="item"><button class="main" data-act="openEx" data-arg="${esc(e.id)}"><span style="font-weight:500">${esc(e.name)}</span><span class="muted small">${esc(equipName(e.equipment))} \u00b7 ${esc(e.muscles.join(', '))}</span></button>
+        <button class="side" data-act="toggleEx" data-arg="${esc(e.id)}" aria-label="${on ? 'Remove' : 'Add'} ${esc(e.name)}" aria-pressed="${on}">${on ? '\u2713' : '+'}</button></div>`; }).join('')}
+      ${shown.length > ui.exLimit ? '<button class="btn secondary" data-act="moreEx">Show more</button>' : ''}</div>`;
+  } else if (ui.wtab === 'pre') {
+    const have = S.goals.equipment;
+    const sorted = [...PREMADE].sort((a, b) => Number(b.equipment.some(e => have.includes(e))) - Number(a.equipment.some(e => have.includes(e))));
+    body = `<p class="muted small" style="margin:0">Workouts that fit your equipment are listed first.</p><div class="list">${sorted.map(p => `<button class="card" style="text-align:left;display:flex;flex-direction:column;gap:4px" data-act="openPre" data-arg="${p.id}">
+      <strong>${esc(p.name)}</strong><span class="muted small">${p.items.length} exercises \u00b7 about ${p.minutes} min \u00b7 ${esc(p.equipment.map(equipName).join(', '))}</span></button>`).join('')}</div>`;
+  } else {
+    body = `<div class="list">${S.workouts.map((w, i) => `<div class="item"><button class="main" data-act="editMine" data-arg="${i}"><strong>${esc(w.name)}</strong><span class="muted small">${w.items.length} exercises \u00b7 ${w.items.reduce((n, x) => n + x.sets, 0)} sets \u00b7 tap to edit</span></button>
+      <button class="side" style="font-size:13px;width:64px" data-act="openAssign" data-arg="${esc(w.id)}">Plan</button></div>`).join('')}
+      ${S.workouts.length ? '' : '<p class="muted">No workouts yet.</p>'}
+      <button class="btn dashed" data-act="newWorkout">+ Build a new workout</button>
+      <p class="muted small">Tap + next to exercises in the Library, then tap Next in the bar at the bottom.</p></div>`;
+  }
+  const bar = ui.picking && ui.editor
+    ? `<div class="floatbar"><span>Adding to ${esc(ui.editor.name || 'workout')}: ${ui.editor.items.length}</span><button class="solid" data-act="donePicking">Done</button></div>`
+    : ui.draft.length ? `<div class="floatbar"><span>New workout: ${ui.draft.length} ${ui.draft.length === 1 ? 'exercise' : 'exercises'}</span><span><button data-act="clearDraft">Clear</button><button class="solid" data-act="draftNext">Next</button></span></div>` : '';
+  return `<main class="screen" aria-label="Workouts"><h1>Workouts</h1>${tabs}${body}</main>${bar}`;
+}
+const equipName = k => (EQUIPMENT.find(e => e[0] === k) || [k, k.charAt(0).toUpperCase() + k.slice(1)])[1];
+
+function viewEditor() {
+  const ed = ui.editor;
+  const step = (i, field, label, value) => `<div class="field" style="gap:4px"><span style="font-size:12px">${label}</span><div class="stepper">
+    <button data-act="step" data-arg="${i}|${field}|-1" aria-label="Less ${label}">\u2212</button><strong>${value}</strong><button data-act="step" data-arg="${i}|${field}|1" aria-label="More ${label}">+</button></div></div>`;
+  return `<main class="screen" aria-label="Workout editor">
+    <div class="row-between"><button class="back" data-act="cancelEdit">Cancel</button><span class="muted small">${ed.index >= 0 ? 'Edit workout' : 'New workout'}</span><button class="btn" style="min-height:40px" data-act="saveEdit">Save</button></div>
+    <label class="field"><span>Workout name</span><input class="input" style="font-weight:600;font-size:17px" value="${esc(ed.name)}" data-in="edName" data-key="ed-name"></label>
+    <div class="list">${ed.items.map((it, i) => `<div class="card plain" style="padding:6px 6px 12px 14px;display:flex;flex-direction:column;gap:6px" data-testid="editor-item">
+      <div class="row-between"><strong>${esc(exName(it.exId))}</strong><span><button class="icon-btn" data-act="moveUp" data-arg="${i}" aria-label="Move ${esc(exName(it.exId))} up">${icon.up}</button><button class="icon-btn" style="font-size:22px" data-act="removeItem" data-arg="${i}" aria-label="Remove ${esc(exName(it.exId))}">\u00d7</button></span></div>
+      <div class="steppers" style="padding-right:8px">${step(i, 'sets', 'Sets', it.sets)}${step(i, 'reps', 'Reps', it.reps)}${step(i, 'weight', 'Weight (lb)', it.weight || 'None')}${step(i, 'rest', 'Rest', it.rest + ' sec')}</div></div>`).join('')}
+      <button class="btn dashed" data-act="addMore">+ Add exercises</button>
+      ${ed.index >= 0 ? '<button class="btn link" data-act="deleteWorkout">Delete this workout</button>' : ''}</div>
+  </main>`;
+}
+
+const STEP = { sets: [1, 1, 10], reps: [1, 1, 100], weight: [5, 0, 1000], rest: [15, 0, 600] };
+const newItem = exId => ({ exId, sets: 3, reps: 10, weight: 0, rest: 60 });
+
+function exSheet(id) {
+  const e = EX_BY_ID.get(id);
+  if (!e) return '';
+  const inEditor = ui.picking && ui.editor;
+  const on = inEditor ? ui.editor.items.some(x => x.exId === id) : ui.draft.includes(id);
+  return sheetWrap(`<div class="label">${esc(equipName(e.equipment))} \u00b7 ${esc(e.muscles.join(', '))} \u00b7 ${esc(e.level)}</div><h2>${esc(e.name)}</h2>
+    ${e.image ? `<img src="${IMAGE_BASE}${esc(e.image)}" alt="${esc(e.name)}" loading="lazy">` : ''}
+    <ol class="body" style="padding-left:20px;margin:0;white-space:normal">${e.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    <button class="btn" data-act="toggleEx" data-arg="${esc(id)}" data-close="1">${on ? 'Remove from' : 'Add to'} ${inEditor ? esc(ui.editor.name || 'workout') : 'new workout'}</button>`);
+}
+
+function preSheet(id) {
+  const p = PREMADE.find(x => x.id === id);
+  return sheetWrap(`<div class="label">${p.items.length} exercises \u00b7 about ${p.minutes} min</div><h2>${esc(p.name)}</h2>
+    <div class="list">${p.items.map(x => `<div class="hist-item">${esc(exName(x))} <span class="muted small">3 x 10</span></div>`).join('')}</div>
+    <button class="btn" data-act="openAssign" data-arg="${p.id}">Add to Plan</button>
+    <button class="btn secondary" data-act="copyPre" data-arg="${p.id}">Copy to My workouts and edit</button>`);
+}
+
+function assignSheet(id) {
+  const w = workoutById(id);
+  return sheetWrap(`<div class="label">Add to Plan</div><h2>${esc(w.name)}</h2>
+    <div class="field"><span>Which day?</span><div class="chips">${DAY_SHORT.map((n, i) => chip(n, ui.assignDay === i, 'assignDay', i, `aria-label="${DAY_NAMES[i]}"`)).join('')}</div></div>
+    <button class="btn" data-act="assign" data-arg="${esc(id)}">Add to ${DAY_NAMES[ui.assignDay]}</button>`);
+}
+
+// ---------- progress ----------
+function dayStats(key) {
+  const rec = S.days[key];
+  if (!rec || !rec.items || !rec.items.length) return null;
+  const done = rec.items.filter(i => rec.done[i.id]).length;
+  return { done, total: rec.items.length, frac: done / rec.items.length };
+}
+function streaks() {
+  const keys = Object.keys(S.days).filter(k => (dayStats(k)?.frac || 0) >= 0.5).sort();
+  const good = new Set(keys);
+  let best = 0, run = 0, prev = null;
+  for (const k of keys) { run = prev && addDays(prev, 1) === k ? run + 1 : 1; best = Math.max(best, run); prev = k; }
+  let cur = 0, k = good.has(today()) ? today() : addDays(today(), -1);
+  while (good.has(k)) { cur++; k = addDays(k, -1); }
+  return { cur, best };
+}
+function viewProgress() {
+  syncToday();
+  const { cur, best } = streaks();
+  const last7 = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
+  let dSum = 0, tSum = 0;
+  const areas = {};
+  last7.forEach(k => { const rec = S.days[k]; if (!rec?.items) return; rec.items.forEach(i => { const a = areas[i.area] ||= { d: 0, t: 0 }; a.t++; tSum++; if (rec.done[i.id]) { a.d++; dSum++; } }); });
+  const week = `<section class="card plain" style="display:flex;flex-direction:column;gap:10px" aria-label="Last 7 days">
+    <div class="row-between"><strong>Last 7 days</strong><span class="muted small">${tSum ? Math.round(dSum / tSum * 100) + '% of tasks done' : 'No data yet'}</span></div>
+    <div class="bars">${last7.map(k => { const st = dayStats(k); const isT = k === today();
+      return `<button class="${isT ? 'today' : ''}" data-act="openDay" data-arg="${k}" aria-label="See ${parseKey(k).toLocaleDateString(undefined, { weekday: 'long' })}">
+        <span class="muted" style="font-size:11px">${st ? `${st.done}/${st.total}` : '\u2013'}</span><span class="bar" style="height:${st ? Math.max(4, Math.round(st.frac * 70)) : 4}px"></span>
+        <span style="font-size:12px;font-weight:${isT ? 700 : 400}">${DAY_SHORT[weekdayIndex(k)]}</span></button>`; }).join('')}</div>
+    <span class="muted small">Tap a day to see what you did and what you wrote.</span></section>`;
+  const base = new Date(parseKey(today()).getFullYear(), parseKey(today()).getMonth() + ui.monthOff, 1);
+  const y = base.getFullYear(), m = base.getMonth(), n = new Date(y, m + 1, 0).getDate(), lead = (base.getDay() + 6) % 7;
+  const cells = [...Array(lead).fill('<span></span>'), ...Array.from({ length: n }, (_, i) => {
+    const k = todayKey(new Date(y, m, i + 1)); const st = dayStats(k); const future = k > today();
+    const lvl = !st ? '' : st.frac === 1 ? 'l3' : st.frac >= 0.66 ? 'l2' : st.frac > 0 ? 'l1' : '';
+    return `<button class="${lvl}${k === today() ? ' today' : ''}" ${future || !st ? 'disabled' : ''} data-act="openDay" data-arg="${k}" aria-label="${MONTHS[m]} ${i + 1}${st ? `: ${st.done} of ${st.total} done` : ''}">${i + 1}</button>`; })];
+  const month = `<section class="card plain" style="display:flex;flex-direction:column;gap:10px" aria-label="Month">
+    <div class="row-between"><button class="icon-btn" data-act="month" data-arg="-1" aria-label="Previous month">${icon.back}</button><strong>${MONTHS[m]} ${y}</strong>
+      <button class="icon-btn" data-act="month" data-arg="1" aria-label="Next month" ${ui.monthOff >= 0 ? 'disabled style="opacity:.3"' : ''}>${icon.chev}</button></div>
+    <div class="cal">${DAY_SHORT.map(d => `<span class="dow">${d}</span>`).join('')}${cells.join('')}</div>
+    <div class="chips muted small" style="gap:12px"><span><span class="box on" style="width:12px;height:12px;border-radius:3px;vertical-align:middle"></span> All done</span><span><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:var(--quiet);vertical-align:middle"></span> Most</span><span><span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:var(--line);vertical-align:middle"></span> Some</span></div></section>`;
+  return `<main class="screen" aria-label="Progress"><h1>Progress</h1>
+    <div class="stats"><div class="card"><div class="muted small">Current streak</div><div class="stat-num" data-testid="streak">${cur} ${cur === 1 ? 'day' : 'days'}</div></div>
+      <div class="card plain"><div class="muted small">Best streak</div><div class="stat-num">${best} ${best === 1 ? 'day' : 'days'}</div></div></div>
+    <p class="muted small" style="margin:-6px 0 0">A day counts toward your streak when at least half of it is done.</p>
+    ${seg([['Week', ui.progView === 'week', 'progView', 'week'], ['Month', ui.progView === 'month', 'progView', 'month']], 2)}
+    ${ui.progView === 'week' ? week : month}
+    <section class="field" aria-label="This week by area"><strong>Last 7 days by area</strong>
+      ${Object.keys(areas).length ? Object.entries(areas).map(([a, v]) => `<div class="field" style="gap:6px"><div class="row-between" style="font-size:14px"><span>${esc(a)}</span><span class="muted">${v.d} of ${v.t}</span></div><div class="meter"><div style="width:${Math.round(v.d / v.t * 100)}%"></div></div></div>`).join('') : '<p class="muted">Check things off on Today to see progress here.</p>'}
+    </section></main>`;
+}
+function daySheet(key) {
+  const rec = S.days[key];
+  if (!rec) return '';
+  const done = rec.items.filter(i => rec.done[i.id]).length;
+  const note = i => i.kind === 'reflection' ? (rec.answers.reflection ? `\u201c${rec.answers.reflection}\u201d` : 'No answer')
+    : i.kind === 'review' ? [rec.answers.energy ? `Energy ${rec.answers.energy}/5` : '', rec.answers.review || ''].filter(Boolean).join('. ') || 'Not filled in'
+    : i.note || (rec.done[i.id] ? 'Done' : 'Not done');
+  return sheetWrap(`<div class="label">${parseKey(key).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}${key === today() ? ' (today)' : ''}</div><h2>${done} of ${rec.items.length} done</h2>
+    <div class="list">${rec.items.map(i => { const d = !!rec.done[i.id]; return `<div class="hist-item"><span class="box${d ? ' on' : ''}">${d ? '\u2713' : ''}</span><span style="display:flex;flex-direction:column;gap:3px"><strong style="font-weight:500">${esc(i.label)}</strong><span class="muted">${esc(note(i))}</span></span></div>`; }).join('')}</div>`);
+}
+
+// ---------- sheet + layout ----------
+const sheetWrap = inner => `<div class="overlay" role="dialog" aria-modal="true"><button class="scrim" data-act="closeSheet" aria-label="Close"></button><div class="sheet"><span class="grab"></span>${inner}</div></div>`;
+function viewSheet() {
+  const s = ui.sheet;
+  if (!s) return '';
+  const [kind, arg] = [s.slice(0, s.indexOf(':')), s.slice(s.indexOf(':') + 1)];
+  if (kind === 'task') return taskSheet(arg);
+  if (kind === 'block') return blockSheet(arg);
+  if (kind === 'ex') return exSheet(arg);
+  if (kind === 'pre') return preSheet(arg);
+  if (kind === 'assign') return assignSheet(arg);
+  if (kind === 'day') return daySheet(arg);
+  if (kind === 'ask') return sheetWrap('<div class="label">Coming in a later version</div><h2>Ask anything</h2><p class="body">Stuck on a workout, a meal plan, or your schedule? The AI helper will answer questions using your goals and equipment.</p>');
+  return '';
+}
+
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  const root = document.getElementById('app');
+  const active = document.activeElement;
+  const focusKey = active?.dataset?.key;
+  const caret = focusKey && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+  let main;
+  if (ui.view === 'welcome') main = viewWelcome();
+  else if (ui.view === 'goals') main = viewGoals();
+  else if (ui.view === 'settings') main = viewSettings();
+  else main = { today: viewToday, plan: viewPlan, workouts: viewWorkouts, progress: viewProgress }[ui.tab]();
+  const tabbar = ui.view ? '' : `<nav class="tabbar" aria-label="Main">${[['today', 'Today'], ['plan', 'Plan'], ['workouts', 'Workouts'], ['progress', 'Progress']].map(([k, n]) =>
+    `<button class="${ui.tab === k ? 'on' : ''}" data-act="tab" data-arg="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${n}</button>`).join('')}</nav>`;
+  root.innerHTML = main + tabbar + viewSheet() + (ui.toast ? `<div class="toast" role="status">${esc(ui.toast)}</div>` : '');
+  if (focusKey) {
+    const el = root.querySelector(`[data-key="${focusKey}"]`);
+    if (el) { el.focus(); if (caret && el.setSelectionRange) try { el.setSelectionRange(...caret); } catch { /* time inputs */ } }
+  }
+}
+
+// ---------- actions ----------
+const actions = {
+  tab: k => set({ tab: k, sheet: null, picking: false }),
+  openSettings: () => set({ view: 'settings', sheet: null, resetArmed: false }),
+  closeSettings: () => set({ view: null }),
+  openGoals: from => set({ view: 'goals', goalsFrom: from }),
+  closeGoals: () => set({ view: ui.goalsFrom === 'settings' ? 'settings' : null }),
+  closeSheet: () => set({ sheet: null }),
+  openAsk: () => set({ sheet: 'ask:' }),
+  quoteIdx: n => set({ quoteIdx: Number(n) }),
+  toggleDone: id => update(() => { const r = dayRecord(today()); r.done[id] = !r.done[id]; }),
+  openTask: id => set({ sheet: 'task:' + id }),
+  energy: n => update(() => { dayRecord(today()).answers.energy = Number(n); }),
+  goWorkouts: () => set({ tab: 'workouts', wtab: 'pre', sheet: null }),
+  mode: m => update(s => { s.mode = m; if (s.setupDone) s.plan = buildPlan(s.goals, m); }),
+  startSetup: () => set({ view: 'goals' }),
+  theme: t => update(s => { s.theme = t; }),
+  // goals
+  goal: arg => update(s => { const [k, v] = arg.split('|'); s.goals[k] = v; }),
+  goalNum: arg => update(s => { const [k, v] = arg.split('|'); s.goals[k] = Number(v); }),
+  goalBool: arg => update(s => { const [k, v] = arg.split('|'); s.goals[k] = v === '1'; }),
+  goalToggle: arg => update(s => { const [k, v] = arg.split('|'); const a = s.goals[k]; s.goals[k] = a.includes(v) ? a.filter(x => x !== v) : [...a, v]; }),
+  restToggle: i => update(s => { i = Number(i); const a = s.goals.restDays; s.goals.restDays = a.includes(i) ? a.filter(x => x !== i) : [...a, i].sort(); }),
+  workToggle: i => update(s => { const w = s.goals.work[Number(i)]; w.on = !w.on; }),
+  copyWork: () => update(s => { const f = s.goals.work.find(w => w.on); if (f) s.goals.work.forEach(w => { if (w.on) { w.start = f.start; w.end = f.end; } }); }),
+  toggleCustom: key => set({ customOpen: { ...ui.customOpen, [key]: !ui.customOpen[key] } }),
+  addCustom: key => {
+    const v = (ui.typed[key] || '').trim();
+    if (!v) return;
+    update(s => {
+      if (key === 'plan') { if (!s.goals.readingPlans.includes(v)) s.goals.readingPlans.push(v); s.goals.readingPlan = v; }
+      if (key === 'skill') { if (!s.goals.skillOptions.includes(v)) s.goals.skillOptions.push(v); if (!s.goals.skills.includes(v)) s.goals.skills.push(v); }
+    });
+    set({ typed: { ...ui.typed, [key]: '' }, customOpen: { ...ui.customOpen, [key]: false } });
+  },
+  rebuild: () => {
+    const first = !S.setupDone;
+    update(s => { s.plan = buildPlan(s.goals, s.mode); s.setupDone = true; if (first) s.planStart = todayKey(); });
+    set({ view: null, tab: first ? 'today' : 'plan' });
+    toastMsg(first ? 'Your plan is ready' : 'Plan rebuilt from your goals');
+  },
+  // plan
+  pday: i => set({ pday: Number(i) }),
+  openBlock: id => set({ sheet: 'block:' + id }),
+  removeBlock: id => update(s => { s.plan[ui.pday] = s.plan[ui.pday].filter(b => b.id !== id); }),
+  addBlock: arg => update(s => {
+    const [kind, label, area] = arg.split('|');
+    const day = s.plan[ui.pday];
+    const last = day.length ? Math.max(...day.map(b => toMinutes(b.time))) : 420;
+    day.push(newBlock(kind, kind === 'skill' ? (s.goals.skills[0] || label) : label, area, toHM(Math.min(1425, last + 60))));
+  }),
+  copyDay: () => { update(s => { const src = s.plan[ui.pday]; for (let d = 0; d < 5; d++) if (d !== ui.pday) s.plan[d] = src.map(b => newBlock(b.kind, b.label, b.area, b.time)); }); toastMsg(`Copied ${DAY_NAMES[ui.pday]} to every weekday`); },
+  // workouts
+  wtab: k => set({ wtab: k }),
+  eq: k => set({ eq: k, exLimit: 40 }),
+  moreEx: () => set({ exLimit: ui.exLimit + 40 }),
+  openEx: id => set({ sheet: 'ex:' + id }),
+  toggleEx: id => {
+    if (ui.picking && ui.editor) {
+      const items = ui.editor.items;
+      ui.editor.items = items.some(x => x.exId === id) ? items.filter(x => x.exId !== id) : [...items, newItem(id)];
+      render();
+    } else set({ draft: ui.draft.includes(id) ? ui.draft.filter(x => x !== id) : [...ui.draft, id] });
+  },
+  clearDraft: () => set({ draft: [] }),
+  draftNext: () => set({ editor: { index: -1, id: null, name: `My workout ${S.workouts.length + 1}`, items: ui.draft.map(newItem) }, draft: [] }),
+  newWorkout: () => set({ editor: { index: -1, id: null, name: `My workout ${S.workouts.length + 1}`, items: [] }, picking: true, wtab: 'lib' }),
+  openPre: id => set({ sheet: 'pre:' + id }),
+  copyPre: id => { const p = PREMADE.find(x => x.id === id); set({ sheet: null, editor: { index: -1, id: null, name: `${p.name} (my version)`, items: p.items.map(newItem) } }); },
+  editMine: i => { const w = S.workouts[Number(i)]; set({ editor: { index: Number(i), id: w.id, name: w.name, items: w.items.map(x => ({ ...x })) } }); },
+  openAssign: id => set({ sheet: 'assign:' + id, assignDay: ui.pday }),
+  assignDay: i => set({ assignDay: Number(i) }),
+  assign: id => {
+    const w = workoutById(id);
+    update(s => {
+      const day = s.plan || (s.plan = buildPlan(s.goals, s.mode));
+      const blocks = day[ui.assignDay];
+      const existing = blocks.find(b => b.kind === 'workout');
+      if (existing) existing.workoutId = id;
+      else { const b = newBlock('workout', 'Workout', 'Body', toHM({ morning: 360, lunch: 720, evening: 1050 }[s.goals.workoutTime] || 360)); b.workoutId = id; blocks.push(b); }
+    });
+    ui.sheet = null;
+    toastMsg(`${w.name} added to ${DAY_NAMES[ui.assignDay]}`);
+  },
+  step: arg => { const [i, f, d] = arg.split('|'); const it = ui.editor.items[Number(i)]; const [by, lo, hi] = STEP[f]; it[f] = Math.min(hi, Math.max(lo, (it[f] || 0) + by * Number(d))); render(); },
+  moveUp: i => { i = Number(i); if (i > 0) { const a = ui.editor.items; [a[i - 1], a[i]] = [a[i], a[i - 1]]; render(); } },
+  removeItem: i => { ui.editor.items.splice(Number(i), 1); render(); },
+  addMore: () => set({ picking: true, wtab: 'lib' }),
+  donePicking: () => set({ picking: false }),
+  cancelEdit: () => set({ editor: null, picking: false }),
+  saveEdit: () => {
+    const ed = ui.editor;
+    const w = { id: ed.id || `w-${Date.now().toString(36)}`, name: ed.name.trim() || 'My workout', items: ed.items };
+    update(s => { if (ed.index >= 0) s.workouts[ed.index] = w; else s.workouts.push(w); });
+    set({ editor: null, picking: false, wtab: 'mine' });
+    toastMsg('Workout saved');
+  },
+  deleteWorkout: () => { const ed = ui.editor; update(s => { s.workouts.splice(ed.index, 1); }); set({ editor: null, wtab: 'mine' }); },
+  // progress
+  progView: v => set({ progView: v }),
+  month: d => set({ monthOff: Math.min(0, ui.monthOff + Number(d)) }),
+  openDay: k => set({ sheet: 'day:' + k }),
+  // data
+  exportData: () => {
+    const blob = new Blob([exportJson(S)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `faith-and-fitness-backup-${todayKey()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  },
+  reset: () => {
+    if (!ui.resetArmed) return set({ resetArmed: true });
+    S = defaultState(); persist();
+    set({ resetArmed: false, view: 'welcome', tab: 'today', sheet: null, editor: null, draft: [] });
+  }
+};
+
+const inputs = {
+  q: v => { ui.q = v; ui.exLimit = 40; render(); },
+  typed: (v, key) => { ui.typed[key] = v; },
+  answer: (v, field) => { dayRecord(today()).answers[field] = v; persist(); },
+  blockTime: (v, id) => { if (!/^\d{2}:\d{2}$/.test(v)) return; update(s => { const b = s.plan[ui.pday].find(x => x.id === id); if (b) b.time = v; }); },
+  work: (v, arg) => { const [i, f] = arg.split('|'); if (v) { S.goals.work[Number(i)][f] = v; persist(); } },
+  edName: v => { ui.editor.name = v; },
+  importFile: async (_, __, el) => {
+    const file = el.files[0];
+    if (!file) return;
+    try { S = importJson(await file.text()); persist(); set({ view: null, tab: 'today' }); toastMsg('Backup imported'); }
+    catch (e) { toastMsg(e.message || 'Could not read that file'); }
+  }
+};
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const fn = actions[el.dataset.act];
+  if (!fn) return;
+  if (el.dataset.close) ui.sheet = null;
+  fn(el.dataset.arg ?? '');
+});
+document.addEventListener('input', e => {
+  const el = e.target.closest('[data-in]');
+  if (!el || el.type === 'file' || el.type === 'time') return;
+  inputs[el.dataset.in]?.(el.value, el.dataset.arg, el);
+});
+document.addEventListener('change', e => {
+  const el = e.target.closest('[data-in]');
+  if (!el || (el.type !== 'file' && el.type !== 'time')) return;
+  inputs[el.dataset.in]?.(el.value, el.dataset.arg, el);
+});
+
+async function loadExercises() {
+  try {
+    const res = await fetch('data/exercises.json');
+    EX = await res.json();
+    EX_BY_ID = new Map(EX.map(e => [e.id, e]));
+  } catch { /* the app still works without the library */ }
+  render();
+}
+
+render();
+loadExercises();
