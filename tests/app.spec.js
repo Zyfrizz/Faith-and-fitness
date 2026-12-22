@@ -65,6 +65,17 @@ test.describe('Today', () => {
     await expect(page.getByRole('dialog')).toContainText('Walk at lunch');
   });
 
+  test('Today lists tasks in time order after a time is changed in Plan', async ({ page }) => {
+    await page.getByRole('button', { name: 'Plan' }).click();
+    const day = await page.evaluate(() => (new Date().getDay() + 6) % 7);
+    await page.locator('.days button').nth(day).click();
+    await page.getByRole('button', { name: 'Change time for Evening review' }).click();
+    await page.getByRole('dialog').locator('input[type="time"]').fill('05:00');
+    await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(page.locator('.task .open').first()).toContainText('Evening review');
+  });
+
   test('times show next to tasks only when turned on in Settings', async ({ page }) => {
     await expect(page.getByTestId('task-time')).toHaveCount(0);
     await page.getByRole('button', { name: 'Settings' }).click();
@@ -385,7 +396,7 @@ test.describe('Daily content', () => {
   test('366 different verses and quotes, so none repeat within a year', async ({ page }) => {
     await page.goto('/');
     const counts = await page.evaluate(async () => {
-      const m = await import('./js/content.js?v=1.9');
+      const m = await import('./js/content.js?v=1.10');
       return {
         verses: m.VERSES.length, uniqueVerses: new Set(m.VERSES.map(v => v.ref)).size,
         quotes: m.QUOTES.length, uniqueQuotes: new Set(m.QUOTES.map(q => q.text)).size,
