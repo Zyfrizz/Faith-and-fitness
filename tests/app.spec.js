@@ -301,7 +301,7 @@ test.describe('Daily content', () => {
   test('366 different verses and quotes, so none repeat within a year', async ({ page }) => {
     await page.goto('/');
     const counts = await page.evaluate(async () => {
-      const m = await import('./js/content.js?v=1.5');
+      const m = await import('./js/content.js?v=1.6');
       return {
         verses: m.VERSES.length, uniqueVerses: new Set(m.VERSES.map(v => v.ref)).size,
         quotes: m.QUOTES.length, uniqueQuotes: new Set(m.QUOTES.map(q => q.text)).size,
@@ -309,5 +309,35 @@ test.describe('Daily content', () => {
       };
     });
     expect(counts).toEqual({ verses: 366, uniqueVerses: 366, quotes: 366, uniqueQuotes: 366, empty: 0 });
+  });
+});
+
+test.describe('Phone app (PWA)', () => {
+  test('has an install manifest with icons', async ({ page, request }) => {
+    await page.goto('/');
+    const href = await page.locator('link[rel="manifest"]').getAttribute('href');
+    const manifest = await (await request.get('/' + href)).json();
+    expect(manifest.name).toBe('Faith & Fitness');
+    expect(manifest.display).toBe('standalone');
+    for (const icon of manifest.icons) expect((await request.get('/' + icon.src)).ok()).toBeTruthy();
+  });
+
+  test('opens offline after the first visit', async ({ page, context }) => {
+    await finishSetup(page);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByRole('main', { name: 'Today' })).toBeVisible();
+    await page.getByRole('button', { name: 'Workouts' }).click();
+    await expect(page.getByTestId('lib-count')).toContainText('exercises');
+    await context.setOffline(false);
+  });
+
+  test('Settings explains how to install', async ({ page }) => {
+    await finishSetup(page);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('main', { name: 'Settings' }).getByText(/Install/).first()).toBeVisible();
   });
 });

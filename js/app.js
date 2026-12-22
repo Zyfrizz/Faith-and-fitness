@@ -1,9 +1,9 @@
 // Faith & Fitness: the whole user interface.
 // The app renders HTML strings from the current state and handles clicks
 // through `data-act` attributes, so there is no framework to learn.
-import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.5';
-import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.5';
-import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.5';
+import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.6';
+import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.6';
+import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.6';
 
 const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -22,8 +22,8 @@ const ui = {
 
 // ---------- helpers ----------
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-// Bump this and the ?v= tags in index.html and the imports when releasing, so browsers load the new files.
-const APP_VERSION = '1.5';
+// Bump this, the ?v= tags in index.html and the imports, and VERSION in sw.js when releasing, so browsers load the new files.
+const APP_VERSION = '1.6';
 const persist = () => save(S);
 const set = patch => { Object.assign(ui, patch); render(); };
 const update = fn => { fn(S); persist(); render(); };
@@ -338,6 +338,32 @@ function viewWelcome() {
 
 const modeHelp = () => ({ faith: 'Bible reading, prayer, a verse of the day, and a reflection on it.', motivation: 'A quote of the day and a short reflection. The Spirit card becomes Mindset.', both: 'Verse and quote of the day, reading, prayer, and a reflection on each.' }[S.mode]);
 
+// ---------- install as an app ----------
+let installPrompt = null;
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function installSection() {
+  if (isInstalled()) return '<p class="muted small" data-testid="installed">\u2713 Installed. Faith &amp; Fitness opens from your home screen and works offline.</p>';
+  if (installPrompt) return '<button class="btn" data-act="install">Install Faith &amp; Fitness</button><span class="muted small">Adds it to your home screen with its own icon. Works offline.</span>';
+  if (isIOS()) return '<p class="muted small" data-testid="install-steps">To install on iPhone: open this page in Safari, tap the Share button, then tap <strong>Add to Home Screen</strong>.</p>';
+  return '<p class="muted small" data-testid="install-steps">To install: open your browser menu (\u22ee) and tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>';
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; render(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; toastMsg('Installed. Look for it on your home screen'); });
+
+// Offline support and automatic updates.
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // A new version took over: reload once so the page uses the new files.
+    if (hadController && !reloaded) { reloaded = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update(); });
+  }).catch(() => { /* the app still works without offline support */ });
+}
+
 // ---------- settings ----------
 function viewSettings() {
   return `<main class="screen" aria-label="Settings">
@@ -349,6 +375,7 @@ function viewSettings() {
     <div class="list">
       <button class="item" data-act="openGoals" data-arg="settings" style="padding:0 16px;justify-content:space-between;background:transparent"><span>Goals</span><span class="muted small">Edit</span></button>
     </div>
+    <div class="field" aria-label="Install"><span>App</span>${installSection()}</div>
     <div class="field"><span>Your data</span>
       <div class="chips"><button class="btn secondary" data-act="exportData">Export backup</button>
       <label class="btn secondary" style="display:inline-flex;align-items:center;cursor:pointer">Import backup<input type="file" accept="application/json,.json" class="sr-only" data-in="importFile"></label></div>
@@ -542,6 +569,8 @@ function viewSheet() {
 
 function render() {
   document.documentElement.dataset.theme = S.theme;
+  const bar = document.querySelector('meta[name="theme-color"]');
+  if (bar) bar.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#ffffff';
   const root = document.getElementById('app');
   const active = document.activeElement;
   const focusKey = active?.dataset?.key;
@@ -663,6 +692,7 @@ const actions = {
   area: k => set({ area: k, sub: 'all', exLimit: 40 }),
   sub: k => set({ sub: k, exLimit: 40 }),
   preArea: k => set({ preArea: k }),
+  install: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); },
   showTimes: v => update(s => { s.showTimes = v === '1'; }),
   moveUp: i => { i = Number(i); if (i > 0) { const a = ui.editor.items; [a[i - 1], a[i]] = [a[i], a[i - 1]]; render(); } },
   removeItem: i => { ui.editor.items.splice(Number(i), 1); render(); },

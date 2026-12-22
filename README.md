@@ -6,6 +6,10 @@ A daily planner for spirit, body and mind. Set your goals once, and the app buil
 
 **Live app:** https://zyfrizz.github.io/Faith-and-fitness/
 
+**Install it on your phone:** open the live app, then use your browser's *Install app* / *Add to Home Screen*. It gets its own icon, opens full screen, works offline, and updates itself when a new version is pushed.
+
+**Releasing a new version:** bump the version in `sw.js` (`VERSION`), `js/app.js` (`APP_VERSION`) and every `?v=` tag in `index.html`, `js/app.js` and `js/store.js`.
+
 ## What it does
 
 | Screen | What you can do |
@@ -56,7 +60,7 @@ GitHub Actions runs the tests on every push. The HTML report is saved with each 
 
 ## Roadmap
 
-1. **v1 (this):** website, saved on device, Playwright tests
-2. Install to home screen (PWA) and offline use
+1. **v1:** website, saved on device, Playwright tests
+2. **Done:** install to home screen (PWA) and offline use
 3. Accounts and sync (Supabase), AI helper chat, reminders, meal goals
 4. App Store and Google Play, home-screen widgets for the verse and quote of the day
