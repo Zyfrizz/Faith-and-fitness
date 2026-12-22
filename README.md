@@ -21,7 +21,9 @@ A daily planner for spirit, body and mind. Set your goals once, and the app buil
 | Progress | Streaks, last 7 days, a month calendar; tap any day to see what you did and wrote |
 | Settings | Themes (Light, Dark, Sunrise, Forest, Ocean), Faith / Motivation / Both, backup export and import |
 
-Faith mode shows Bible reading, prayer and a verse of the day. Motivation mode swaps them for a quote of the day and a reflection. Both shows everything.
+Faith mode shows Bible reading, prayer, a verse of the day and a reflection on it. Motivation mode swaps them for a quote of the day and a reflection. Both shows everything.
+
+Bible reading plans: Bible in a year, New Testament, Psalms and Proverbs, or your own (pick a book range and chapters a day). The full KJV text shows in the app, and missed readings wait for you instead of being skipped.
 
 ## How it's built
 
