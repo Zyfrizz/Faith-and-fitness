@@ -1,9 +1,9 @@
 // Faith & Fitness: the whole user interface.
 // The app renders HTML strings from the current state and handles clicks
 // through `data-act` attributes, so there is no framework to learn.
-import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.6';
-import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.6';
-import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.6';
+import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.7';
+import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.7';
+import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.7';
 
 const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -23,7 +23,7 @@ const ui = {
 // ---------- helpers ----------
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Bump this, the ?v= tags in index.html and the imports, and VERSION in sw.js when releasing, so browsers load the new files.
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const persist = () => save(S);
 const set = patch => { Object.assign(ui, patch); render(); };
 const update = fn => { fn(S); persist(); render(); };
