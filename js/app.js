@@ -1,9 +1,9 @@
 // Faith & Fitness: the whole user interface.
 // The app renders HTML strings from the current state and handles clicks
 // through `data-act` attributes, so there is no framework to learn.
-import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.10';
-import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.10';
-import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.10';
+import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.11';
+import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.11';
+import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName, BOOKS, customPlanDays } from './content.js?v=1.11';
 
 const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -23,7 +23,7 @@ const ui = {
 // ---------- helpers ----------
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Bump this, the ?v= tags in index.html and the imports, and VERSION in sw.js when releasing, so browsers load the new files.
-const APP_VERSION = '1.10';
+const APP_VERSION = '1.11';
 const persist = () => save(S);
 const set = patch => { Object.assign(ui, patch); render(); };
 const update = fn => { fn(S); persist(); render(); };
@@ -74,7 +74,7 @@ function itemsFor(key) {
     let note = '', label = b.label;
     if (b.kind === 'bible') {
       if (key === today()) { const due = readingsDue(); note = due.length ? readingLabel(due[0]) : `Caught up: ${readingLabel(Math.max(0, daysBetween(readingState().start, key)))}`; }
-      else note = readingFor(S.goals.readingPlan, Math.max(0, daysBetween(readingState().start, key)));
+      else note = readingFor(S.goals.readingPlan, Math.max(0, daysBetween(readingState().start, key)), planDef());
     }
     if (b.kind === 'workout') { const w = workoutForBlock(b, key); label = `Workout: ${w.name}`; note = `${w.items.length} exercises`; }
     return { id: b.id, kind: b.kind, label, area: b.area, note, time: b.time };
@@ -92,7 +92,7 @@ function loadBook(book) {
 }
 function readSheet(n) {
   n = Number(n);
-  const chapters = readingChapters(S.goals.readingPlan, n);
+  const chapters = readingChapters(S.goals.readingPlan, n, planDef());
   const isRead = readingState().read.includes(n);
   const text = chapters.map(([book, ch]) => {
     loadBook(book);
@@ -133,7 +133,8 @@ function readingsDue(key = today()) {
   for (let n = 0; n <= upTo; n++) if (!st.read.includes(n)) due.push(n);
   return due;
 }
-const readingLabel = n => readingFor(S.goals.readingPlan, n);
+const planDef = () => (S.goals.customPlans || {})[S.goals.readingPlan];
+const readingLabel = n => readingFor(S.goals.readingPlan, n, planDef());
 function behindText(due) {
   const behind = due.length - (due.includes(Math.max(0, daysBetween(readingState().start, today()))) ? 1 : 0);
   return behind > 0 ? `${behind} day${behind > 1 ? 's' : ''} behind` : '';
@@ -306,6 +307,24 @@ function blockSheet(id) {
     <button class="btn secondary" data-act="removeBlock" data-arg="${esc(id)}" data-close="1">Remove this block</button>`);
 }
 
+// ---------- custom reading plan builder ----------
+const draftPlan = () => (ui.planDraft ||= { from: 'John', to: 'John', perDay: 1, name: '' });
+const autoPlanName = d => `${d.from === d.to ? d.from : `${d.from} to ${d.to}`}, ${d.perDay} a day`;
+function planBuilder() {
+  const d = draftPlan();
+  const opts = (sel, from = 0) => BOOKS.slice(from).map(b => `<option${b === sel ? ' selected' : ''}>${esc(b)}</option>`).join('');
+  const days = customPlanDays(d);
+  return `<div class="card plain" style="display:flex;flex-direction:column;gap:10px" aria-label="Build a reading plan">
+    <strong>Build your own plan</strong>
+    <div class="chips">${chip('Old Testament', d.from === 'Genesis' && d.to === 'Malachi', 'planRange', 'Genesis|Malachi')}${chip('New Testament', d.from === 'Matthew' && d.to === 'Revelation', 'planRange', 'Matthew|Revelation')}${chip('Gospels', d.from === 'Matthew' && d.to === 'John', 'planRange', 'Matthew|John')}</div>
+    <div style="display:flex;gap:8px"><label class="field" style="flex:1"><span>From</span><select class="input" data-in="planDraft" data-arg="from" data-key="plan-from">${opts(d.from)}</select></label>
+      <label class="field" style="flex:1"><span>To</span><select class="input" data-in="planDraft" data-arg="to" data-key="plan-to">${opts(d.to, BOOKS.indexOf(d.from))}</select></label></div>
+    <div class="field"><span>Chapters a day</span><div class="chips">${[1, 2, 3, 4, 5].map(n => chip(String(n), d.perDay === n, 'planPerDay', n)).join('')}</div></div>
+    <label class="field"><span>Name (optional)</span><input class="input" placeholder="${esc(autoPlanName(d))}" value="${esc(d.name)}" data-in="planDraft" data-arg="name" data-key="plan-name"></label>
+    <p class="muted small" style="margin:0" data-testid="plan-days">Takes ${days} day${days === 1 ? '' : 's'}. The chapters show right in the app.</p>
+    <button class="btn" data-act="addPlan">Add plan</button></div>`;
+}
+
 // ---------- goals ----------
 function viewGoals() {
   const G = S.goals;
@@ -318,7 +337,7 @@ function viewGoals() {
   return `<main class="screen" aria-label="Goals">
     ${welcome ? '' : `<button class="back" data-act="closeGoals">${icon.back}Back</button>`}
     <div><h1>${welcome ? 'Set your goals' : 'Goals'}</h1><p class="muted" style="margin:6px 0 0">What you want to work on. The app builds your weekly Plan from these answers.</p></div>
-    ${faith() ? group('Bible reading plan', 'Spirit', `<div class="chips">${G.readingPlans.map(p => chip(p, G.readingPlan === p, 'goal', 'readingPlan|' + p)).join('')}${customChip('plan')}</div>${custom('plan', 'Your own plan, like Gospel of John')}`) : ''}
+    ${faith() ? group('Bible reading plan', 'Spirit', `<div class="chips">${G.readingPlans.map(p => chip(p, G.readingPlan === p, 'goal', 'readingPlan|' + p)).join('')}${customChip('plan')}</div>${ui.customOpen.plan ? planBuilder() : ''}`) : ''}
     ${faith() ? group('Daily prayer time', 'Spirit', `<div class="chips">${chip('Yes', G.prayer, 'goalBool', 'prayer|1')}${chip('No', !G.prayer, 'goalBool', 'prayer|0')}</div>`) : ''}
     ${group('Daily reflection', faith() && !motivation() ? 'Spirit' : 'Mindset', `<div class="chips">${chip('Yes', G.reflection, 'goalBool', 'reflection|1')}${chip('No', !G.reflection, 'goalBool', 'reflection|0')}</div>`)}
     ${group('Workouts per week', 'Body', `<div class="chips">${[1, 2, 3, 4, 5, 6].map(n => chip(String(n), G.workoutsPerWeek === n, 'goalNum', 'workoutsPerWeek|' + n)).join('')}</div>`)}
@@ -780,6 +799,19 @@ const actions = {
   openFilters: where => set({ sheet: 'filters:' + where }),
   clearFilters: where => set(where === 'lib' ? { eq: 'all', area: 'all', sub: 'all', exLimit: 40 } : { preEq: 'all', preArea: 'all' }),
   install: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); },
+  planRange: arg => { const [from, to] = arg.split('|'); Object.assign(draftPlan(), { from, to }); render(); },
+  planPerDay: n => { draftPlan().perDay = Number(n); render(); },
+  addPlan: () => {
+    const d = draftPlan();
+    const name = d.name.trim() || autoPlanName(d);
+    update(s => {
+      (s.goals.customPlans ||= {})[name] = { from: d.from, to: d.to, perDay: d.perDay };
+      if (!s.goals.readingPlans.includes(name)) s.goals.readingPlans.push(name);
+      s.goals.readingPlan = name;
+    });
+    ui.planDraft = null;
+    set({ customOpen: { ...ui.customOpen, plan: false } });
+  },
   showTimes: v => update(s => { s.showTimes = v === '1'; }),
   moveUp: i => { i = Number(i); if (i > 0) { const a = ui.editor.items; [a[i - 1], a[i]] = [a[i], a[i - 1]]; render(); } },
   removeItem: i => { ui.editor.items.splice(Number(i), 1); render(); },
@@ -818,6 +850,12 @@ const inputs = {
   q: v => { ui.q = v; ui.exLimit = 40; render(); },
   typed: (v, key) => { ui.typed[key] = v; },
   answer: (v, field) => { dayRecord(today()).answers[field] = v; persist(); },
+  planDraft: (v, field) => {
+    const d = draftPlan();
+    d[field] = v;
+    if (field === 'from' && BOOKS.indexOf(d.to) < BOOKS.indexOf(v)) d.to = v;
+    if (field !== 'name') render();
+  },
   blockName: (v, id) => { const b = S.plan[ui.pday].find(x => x.id === id); if (b && v.trim()) { b.label = v.trim(); persist(); } },
   blockTime: (v, id) => { if (!/^\d{2}:\d{2}$/.test(v)) return; update(s => { const b = s.plan[ui.pday].find(x => x.id === id); if (b) { b.time = v; b.edited = true; } }); },
   work: (v, arg) => { const [i, f] = arg.split('|'); if (v) { S.goals.work[Number(i)][f] = v; persist(); } },

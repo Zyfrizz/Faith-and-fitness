@@ -1,6 +1,6 @@
 // Saving and loading. Everything lives in this browser's localStorage,
 // so the app works without an account or a server.
-import { READING_PLANS, SKILL_OPTIONS } from './content.js?v=1.10';
+import { READING_PLANS, SKILL_OPTIONS } from './content.js?v=1.11';
 
 export const STORAGE_KEY = 'faith-fitness-v1';
 
@@ -37,6 +37,7 @@ export function defaultState() {
     goals: {
       readingPlan: 'Bible in a year',
       readingPlans: [...READING_PLANS],
+      customPlans: {},
       prayer: true,
       reflection: true,
       workoutsPerWeek: 4,

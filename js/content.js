@@ -787,10 +787,22 @@ const ALL_CHAPTERS = flatten([...OT, ...NT]);
 const NT_CHAPTERS = flatten(NT);
 
 export const READING_PLANS = ['Bible in a year', 'New Testament', 'Psalms and Proverbs'];
+export const BOOKS = [...OT, ...NT].map(([b]) => b);
+
+// A custom plan reads a range of books in order, a set number of chapters a day.
+// def = { from: 'John', to: 'John', perDay: 1 }
+function customChapters(def) {
+  const i = BOOKS.indexOf(def.from), j = BOOKS.indexOf(def.to);
+  if (i < 0 || j < i) return [];
+  return flatten([...OT, ...NT].slice(i, j + 1));
+}
+export function customPlanDays(def) {
+  return Math.ceil(customChapters(def).length / Math.max(1, def.perDay || 1));
+}
 
 // The chapters to read on day `n` (0-based) of a plan, as [book, chapter] pairs.
 // Custom plans return an empty list because the app doesn't know their chapters.
-export function readingChapters(plan, n) {
+export function readingChapters(plan, n, def) {
   const split = c => { const m = c.match(/^(.*) (\d+)$/); return [m[1], Number(m[2])]; };
   if (plan === 'Bible in a year') {
     const total = ALL_CHAPTERS.length, day = n % 365;
@@ -798,13 +810,23 @@ export function readingChapters(plan, n) {
   }
   if (plan === 'New Testament') return [split(NT_CHAPTERS[n % NT_CHAPTERS.length])];
   if (plan === 'Psalms and Proverbs') return [['Psalms', (n % 150) + 1], ['Proverbs', (n % 31) + 1]];
+  if (def) {
+    const all = customChapters(def), per = Math.max(1, def.perDay || 1);
+    if (!all.length) return [];
+    const day = n % Math.ceil(all.length / per);
+    return all.slice(day * per, (day + 1) * per).map(split);
+  }
   return [];
 }
 export const bookFile = book => `data/bible/${book.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
 export const chapterName = (book, ch) => `${book === 'Psalms' ? 'Psalm' : book} ${ch}`;
 
 // Returns the reading for day `n` (0-based) of a plan.
-export function readingFor(plan, n) {
+export function readingFor(plan, n, def) {
+  if (def && !READING_PLANS.includes(plan)) {
+    const chs = readingChapters(plan, n, def).map(([b, c]) => `${b} ${c}`);
+    if (chs.length) return joinRange(chs);
+  }
   if (plan === 'Bible in a year') {
     const total = ALL_CHAPTERS.length;
     const day = n % 365;

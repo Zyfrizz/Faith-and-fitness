@@ -146,6 +146,30 @@ test.describe('Faith mode', () => {
   });
 });
 
+test.describe('Custom Bible reading plan', () => {
+  test('build a plan from a book range and read it in the app', async ({ page }) => {
+    await finishSetup(page, 'Faith');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: /^Goals/ }).click();
+    const section = page.getByRole('region', { name: 'Bible reading plan' });
+    await section.getByRole('button', { name: '+ Custom' }).click();
+    await section.getByLabel('From').selectOption('John');
+    await section.getByLabel('To').selectOption('John');
+    await section.getByRole('button', { name: '2', exact: true }).click();
+    await expect(section.getByTestId('plan-days')).toContainText('Takes 11 days');
+    await section.getByLabel('Name (optional)').fill('Gospel of John');
+    await section.getByRole('button', { name: 'Add plan' }).click();
+    await expect(section.getByRole('button', { name: 'Gospel of John' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Save and update my Plan' }).click();
+
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await page.getByRole('button', { name: /^Bible reading/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'John 1-2', exact: true }).click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'John 2', exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog')).toContainText('In the beginning was the Word');
+  });
+});
+
 test.describe('Plan and Goals', () => {
   test.beforeEach(async ({ page }) => finishSetup(page));
 
@@ -396,7 +420,7 @@ test.describe('Daily content', () => {
   test('366 different verses and quotes, so none repeat within a year', async ({ page }) => {
     await page.goto('/');
     const counts = await page.evaluate(async () => {
-      const m = await import('./js/content.js?v=1.10');
+      const m = await import('./js/content.js?v=1.11');
       return {
         verses: m.VERSES.length, uniqueVerses: new Set(m.VERSES.map(v => v.ref)).size,
         quotes: m.QUOTES.length, uniqueQuotes: new Set(m.QUOTES.map(q => q.text)).size,
