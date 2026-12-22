@@ -1,6 +1,14 @@
 // @ts-check
 const { test, expect } = require('@playwright/test');
 
+// Opens the Filters panel, taps each choice in order, then closes it.
+async function filter(page, ...choices) {
+  await page.getByRole('button', { name: /^Filters/ }).click();
+  const sheet = page.getByRole('dialog');
+  for (const c of choices) await sheet.getByRole('button', { name: c, exact: true }).click();
+  await sheet.getByRole('button', { name: /^Show \d+/ }).click();
+}
+
 // Finishes first-time setup with the default answers.
 async function finishSetup(page, mode = 'Both') {
   await page.goto('/');
@@ -286,31 +294,35 @@ test.describe('Workouts', () => {
   });
 
   test('body area chips narrow the library', async ({ page }) => {
-    await page.getByRole('button', { name: 'All', exact: true }).click();
+    await filter(page, 'Any equipment');
     const count = async () => Number((await page.getByTestId('lib-count').textContent()).match(/\d+/)[0]);
     const all = await count();
-    await page.getByRole('button', { name: 'Lower', exact: true }).click();
+    await filter(page, 'Lower');
     const lower = await count();
-    await page.getByRole('button', { name: 'Calves', exact: true }).click();
+    await filter(page, 'Calves');
     const calves = await count();
     expect(lower).toBeLessThan(all);
     expect(calves).toBeLessThan(lower);
     expect(calves).toBeGreaterThan(0);
+    // The filters that are on show as tags, and tapping one removes it.
+    await expect(page.getByRole('button', { name: /^Filters, 2 on/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Remove Lower filter' }).click();
+    expect(await count()).toBe(all);
   });
 
   test('premade workouts can be filtered by body area and show per-leg reps', async ({ page }) => {
     await page.getByRole('button', { name: 'Premade' }).click();
     const list = page.getByRole('main', { name: 'Workouts' }).locator('.card');
     await expect(list).toHaveCount(20);
-    await page.getByRole('button', { name: 'Core', exact: true }).click();
+    await filter(page, 'Core');
     await expect(list).toHaveCount(4);
-    await page.getByRole('button', { name: 'Lower', exact: true }).click();
+    await filter(page, 'Lower');
     await page.getByRole('button', { name: /Lower body, no equipment/ }).click();
     await expect(page.getByRole('dialog')).toContainText('3 x 10 each leg');
   });
 
   test('per side and timed switches change how reps read', async ({ page }) => {
-    await page.getByRole('button', { name: 'All', exact: true }).click();
+    await filter(page, 'Any equipment');
     await page.getByPlaceholder(/Search/).fill('pushups');
     await page.getByRole('button', { name: 'Add Pushups', exact: true }).click();
     await page.getByRole('button', { name: 'Next' }).click();
@@ -322,7 +334,7 @@ test.describe('Workouts', () => {
   });
 
   test('build, save, and edit a workout', async ({ page }) => {
-    await page.getByRole('button', { name: 'All', exact: true }).click();
+    await filter(page, 'Any equipment');
     await page.getByPlaceholder(/Search/).fill('pushups');
     await page.getByRole('button', { name: 'Add Pushups', exact: true }).click();
     await page.getByRole('button', { name: 'Next' }).click();
@@ -373,7 +385,7 @@ test.describe('Daily content', () => {
   test('366 different verses and quotes, so none repeat within a year', async ({ page }) => {
     await page.goto('/');
     const counts = await page.evaluate(async () => {
-      const m = await import('./js/content.js?v=1.8');
+      const m = await import('./js/content.js?v=1.9');
       return {
         verses: m.VERSES.length, uniqueVerses: new Set(m.VERSES.map(v => v.ref)).size,
         quotes: m.QUOTES.length, uniqueQuotes: new Set(m.QUOTES.map(q => q.text)).size,

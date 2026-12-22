@@ -1,6 +1,6 @@
 // Saving and loading. Everything lives in this browser's localStorage,
 // so the app works without an account or a server.
-import { READING_PLANS, SKILL_OPTIONS } from './content.js?v=1.8';
+import { READING_PLANS, SKILL_OPTIONS } from './content.js?v=1.9';
 
 export const STORAGE_KEY = 'faith-fitness-v1';
 

@@ -143,3 +143,8 @@ textarea.input { padding: 10px 12px; resize: vertical; min-height: 84px; }
 .scripture sup { font-family: 'Inter', sans-serif; font-size: 11px; color: var(--quiet); margin: 0 3px 0 6px; }
 .task-time { display: inline-block; min-width: 68px; color: var(--quiet); font-size: 13px; font-variant-numeric: tabular-nums; }
 .chip-x { background: none; border: 0; color: inherit; font-size: 18px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.search-row { display: flex; gap: 8px; align-items: stretch; }
+.filter-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--ink); font-size: 14px; font-weight: 500; white-space: nowrap; }
+.filter-btn.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.tag { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px 0 12px; border-radius: 16px; border: 0; background: var(--card); color: var(--ink); font-size: 13px; font-weight: 500; }
+.tag span { font-size: 16px; color: var(--quiet); }

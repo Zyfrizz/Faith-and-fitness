@@ -1,6 +1,6 @@
 // Service worker: lets the app open offline and pick up new versions on its own.
 // Bump VERSION with each release (it matches the ?v= tags in index.html and the imports).
-const VERSION = '1.8';
+const VERSION = '1.9';
 const SHELL = `shell-${VERSION}`;
 const RUNTIME = 'runtime-v1';
 const SHELL_FILES = [

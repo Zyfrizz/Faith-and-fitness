@@ -1,9 +1,9 @@
 // Faith & Fitness: the whole user interface.
 // The app renders HTML strings from the current state and handles clicks
 // through `data-act` attributes, so there is no framework to learn.
-import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.8';
-import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.8';
-import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.8';
+import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.9';
+import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.9';
+import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.9';
 
 const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -15,7 +15,7 @@ let EX_BY_ID = new Map();
 const today = () => todayKey();
 const ui = {
   tab: 'today', view: S.setupDone ? null : 'welcome', sheet: null,
-  wtab: 'lib', q: '', eq: 'mine', area: 'all', sub: 'all', preArea: 'all', exLimit: 40, draft: [], editor: null, picking: false,
+  wtab: 'lib', q: '', eq: 'mine', area: 'all', sub: 'all', preArea: 'all', preEq: 'all', exLimit: 40, draft: [], editor: null, picking: false,
   pday: weekdayIndex(today()), assignDay: weekdayIndex(today()),
   progView: 'week', monthOff: 0, quoteIdx: 0, customOpen: {}, typed: {}, resetArmed: false, toast: ''
 };
@@ -23,7 +23,7 @@ const ui = {
 // ---------- helpers ----------
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Bump this, the ?v= tags in index.html and the imports, and VERSION in sw.js when releasing, so browsers load the new files.
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 const persist = () => save(S);
 const set = patch => { Object.assign(ui, patch); render(); };
 const update = fn => { fn(S); persist(); render(); };
@@ -37,6 +37,7 @@ const icon = {
   gear: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   chev: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
   back: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  filter: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>',
   up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>'
 };
 const chip = (label, on, act, arg = '', extra = '') =>
@@ -412,6 +413,50 @@ function areaFilter() {
   const muscles = subs.flatMap(x => x[2]);
   return e => e.muscles.some(m => muscles.includes(m));
 }
+// ---------- workout filters ----------
+// One Filters button opens a panel; the filters that are on show as tags you can tap to remove.
+function premadeShown() {
+  const have = S.goals.equipment;
+  return PREMADE.filter(p => (ui.preArea === 'all' || p.area === ui.preArea)
+    && (ui.preEq === 'all' || (ui.preEq === 'mine' ? p.equipment.some(e => have.includes(e)) : p.equipment.includes(ui.preEq))));
+}
+const EQ_OPTIONS = () => [['mine', 'My equipment'], ['all', 'Any equipment'], ...EQUIPMENT];
+const eqLabel = k => (EQ_OPTIONS().find(e => e[0] === k) || [k, k])[1];
+const subName = (area, k) => ((AREAS.find(a => a[0] === area)?.[2] || []).find(x => x[0] === k) || [k, k])[1];
+function activeFilters(where) {
+  const list = [];
+  if (where === 'lib') {
+    if (ui.eq !== 'all') list.push([eqLabel(ui.eq), 'eq', 'all']);
+    if (ui.area !== 'all') list.push([areaName(ui.area), 'area', 'all']);
+    if (ui.sub !== 'all') list.push([subName(ui.area, ui.sub), 'sub', 'all']);
+  } else {
+    if (ui.preEq !== 'all') list.push([eqLabel(ui.preEq), 'preEq', 'all']);
+    if (ui.preArea !== 'all') list.push([areaName(ui.preArea), 'preArea', 'all']);
+  }
+  return list;
+}
+function filterButton(where) {
+  const n = activeFilters(where).length;
+  return `<button class="filter-btn${n ? ' on' : ''}" data-act="openFilters" data-arg="${where}" aria-label="Filters${n ? `, ${n} on` : ''}">${icon.filter}<span>Filters${n ? ` \u00b7 ${n}` : ''}</span></button>`;
+}
+function filterTags(where) {
+  const list = activeFilters(where);
+  return list.length ? `<div class="chips" aria-label="Filters on">${list.map(([label, act, arg]) =>
+    `<button class="tag" data-act="${act}" data-arg="${arg}" aria-label="Remove ${esc(label)} filter">${esc(label)}<span aria-hidden="true">\u00d7</span></button>`).join('')}</div>` : '';
+}
+function filtersSheet(where) {
+  const lib = where === 'lib';
+  const eqAct = lib ? 'eq' : 'preEq', areaAct = lib ? 'area' : 'preArea';
+  const eqVal = lib ? ui.eq : ui.preEq, areaVal = lib ? ui.area : ui.preArea;
+  const subs = lib && ui.area !== 'all' ? AREAS.find(a => a[0] === ui.area)[2] : [];
+  const count = lib ? EX.filter(e => equipmentFilter()(e) && areaFilter()(e)).length : premadeShown().length;
+  return sheetWrap(`<div class="row-between"><h2>Filters</h2><button class="btn link" style="min-height:36px" data-act="clearFilters" data-arg="${where}">Clear all</button></div>
+    <section class="field" aria-label="Equipment"><strong>Equipment</strong><div class="chips">${EQ_OPTIONS().map(([k, n]) => chip(n, eqVal === k, eqAct, k)).join('')}</div></section>
+    <section class="field" aria-label="Body area"><strong>Body area</strong><div class="chips">${[['all', 'All areas'], ...AREAS].map(([k, n]) => chip(n, areaVal === k, areaAct, k)).join('')}</div></section>
+    ${subs.length ? `<section class="field" aria-label="Muscles"><strong>${esc(areaName(ui.area))} muscles</strong><div class="chips">${[['all', `All ${areaName(ui.area).toLowerCase()}`], ...subs].map(([k, n]) => chip(n, ui.sub === k, 'sub', k)).join('')}</div></section>` : ''}
+    <button class="btn" data-act="closeSheet">Show ${count} ${lib ? 'exercises' : 'workouts'}</button>`);
+}
+
 function viewWorkouts() {
   if (ui.editor && !ui.picking) return viewEditor();
   const tabs = seg([['Library', ui.wtab === 'lib', 'wtab', 'lib'], ['Premade', ui.wtab === 'pre', 'wtab', 'pre'], ['My workouts', ui.wtab === 'mine', 'wtab', 'mine']], 3);
@@ -421,20 +466,19 @@ function viewWorkouts() {
     const f = equipmentFilter(), af = areaFilter();
     const shown = EX.filter(e => f(e) && af(e) && (!qq || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(qq)));
     const inSet = id => ui.picking && ui.editor ? ui.editor.items.some(x => x.exId === id) : ui.draft.includes(id);
-    body = `<label class="field"><span class="sr-only">Search exercises</span><input class="input" type="search" placeholder="Search ${EX.length || 800} exercises" value="${esc(ui.q)}" data-in="q" data-key="search"></label>
-      <div class="chips scroll" aria-label="Equipment">${[['mine', 'My equipment'], ['all', 'All'], ...EQUIPMENT].map(([k, n]) => chip(n, ui.eq === k, 'eq', k)).join('')}</div>
-      <div class="chips scroll" aria-label="Body area">${[['all', 'All areas'], ...AREAS].map(([k, n]) => chip(n, ui.area === k, 'area', k)).join('')}</div>
-      ${ui.area !== 'all' && AREAS.find(a => a[0] === ui.area)[2].length ? `<div class="chips scroll" aria-label="Muscles">${[['all', `All ${areaName(ui.area).toLowerCase()}`], ...AREAS.find(a => a[0] === ui.area)[2]].map(([k, n]) => chip(n, ui.sub === k, 'sub', k)).join('')}</div>` : ''}
+    body = `<div class="search-row"><label class="field" style="flex:1"><span class="sr-only">Search exercises</span><input class="input" type="search" placeholder="Search ${EX.length || 800} exercises" value="${esc(ui.q)}" data-in="q" data-key="search"></label>
+      ${filterButton('lib')}</div>
+      ${filterTags('lib')}
       <div class="muted small" data-testid="lib-count">${EX.length ? `${shown.length} exercises` : 'Loading exercises\u2026'}</div>
       <div class="list">${shown.slice(0, ui.exLimit).map(e => { const on = inSet(e.id); return `<div class="item"><button class="main" data-act="openEx" data-arg="${esc(e.id)}"><span style="font-weight:500">${esc(e.name)}</span><span class="muted small">${esc(equipName(e.equipment))} \u00b7 ${esc(e.muscles.join(', '))}</span></button>
         <button class="side" data-act="toggleEx" data-arg="${esc(e.id)}" aria-label="${on ? 'Remove' : 'Add'} ${esc(e.name)}" aria-pressed="${on}">${on ? '\u2713' : '+'}</button></div>`; }).join('')}
       ${shown.length > ui.exLimit ? '<button class="btn secondary" data-act="moreEx">Show more</button>' : ''}</div>`;
   } else if (ui.wtab === 'pre') {
     const have = S.goals.equipment;
-    const list = PREMADE.filter(p => ui.preArea === 'all' || p.area === ui.preArea);
+    const list = premadeShown();
     const sorted = [...list].sort((a, b) => Number(b.equipment.some(e => have.includes(e))) - Number(a.equipment.some(e => have.includes(e))));
-    body = `<div class="chips scroll" aria-label="Body area">${[['all', 'All'], ...AREAS].map(([k, n]) => chip(n, ui.preArea === k, 'preArea', k)).join('')}</div>
-      <p class="muted small" style="margin:0">Workouts that fit your equipment are listed first.</p><div class="list">${sorted.map(p => `<button class="card" style="text-align:left;display:flex;flex-direction:column;gap:4px" data-act="openPre" data-arg="${p.id}">
+    body = `<div class="row-between"><span class="muted small" data-testid="pre-count">${list.length} workouts${ui.preEq === 'all' ? ', the ones that fit your equipment first' : ''}</span>${filterButton('pre')}</div>
+      ${filterTags('pre')}<div class="list">${sorted.map(p => `<button class="card" style="text-align:left;display:flex;flex-direction:column;gap:4px" data-act="openPre" data-arg="${p.id}">
       <strong>${esc(p.name)}</strong><span class="muted small">${esc(areaName(p.area))} \u00b7 ${p.items.length} exercises \u00b7 about ${p.minutes} min \u00b7 ${esc(p.equipment.map(equipName).join(', '))}</span></button>`).join('')}</div>`;
   } else {
     body = `<div class="list">${S.workouts.map((w, i) => `<div class="item"><button class="main" data-act="editMine" data-arg="${i}"><strong>${esc(w.name)}</strong><span class="muted small">${w.items.length} exercises \u00b7 ${w.items.reduce((n, x) => n + x.sets, 0)} sets \u00b7 tap to edit</span></button>
@@ -569,6 +613,7 @@ function viewSheet() {
   const [kind, arg] = [s.slice(0, s.indexOf(':')), s.slice(s.indexOf(':') + 1)];
   if (kind === 'task') return taskSheet(arg);
   if (kind === 'read') return readSheet(arg);
+  if (kind === 'filters') return filtersSheet(arg);
   if (kind === 'block') return blockSheet(arg);
   if (kind === 'ex') return exSheet(arg);
   if (kind === 'pre') return preSheet(arg);
@@ -731,6 +776,9 @@ const actions = {
   area: k => set({ area: k, sub: 'all', exLimit: 40 }),
   sub: k => set({ sub: k, exLimit: 40 }),
   preArea: k => set({ preArea: k }),
+  preEq: k => set({ preEq: k }),
+  openFilters: where => set({ sheet: 'filters:' + where }),
+  clearFilters: where => set(where === 'lib' ? { eq: 'all', area: 'all', sub: 'all', exLimit: 40 } : { preEq: 'all', preArea: 'all' }),
   install: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); },
   showTimes: v => update(s => { s.showTimes = v === '1'; }),
   moveUp: i => { i = Number(i); if (i > 0) { const a = ui.editor.items; [a[i - 1], a[i]] = [a[i], a[i - 1]]; render(); } },
