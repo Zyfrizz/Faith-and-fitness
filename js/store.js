@@ -1,6 +1,6 @@
 // Saving and loading. Everything lives in this browser's localStorage,
 // so the app works without an account or a server.
-import { READING_PLANS, SKILL_OPTIONS } from './content.js?v=1.7';
+import { READING_PLANS, SKILL_OPTIONS } from './content.js?v=1.8';
 
 export const STORAGE_KEY = 'faith-fitness-v1';
 
@@ -31,6 +31,8 @@ export function defaultState() {
     setupDone: false,
     theme: 'light',
     showTimes: false,
+    // Your own block names for Plan > Add a block. You can add and delete these.
+    customBlocks: ['Rest', 'Free time'],
     mode: 'both',
     goals: {
       readingPlan: 'Bible in a year',

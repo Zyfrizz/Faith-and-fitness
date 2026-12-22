@@ -142,3 +142,4 @@ textarea.input { padding: 10px 12px; resize: vertical; min-height: 84px; }
 .scripture { font-family: 'Fraunces', Georgia, serif; font-size: 18px; line-height: 1.7; margin: 0; }
 .scripture sup { font-family: 'Inter', sans-serif; font-size: 11px; color: var(--quiet); margin: 0 3px 0 6px; }
 .task-time { display: inline-block; min-width: 68px; color: var(--quiet); font-size: 13px; font-variant-numeric: tabular-nums; }
+.chip-x { background: none; border: 0; color: inherit; font-size: 18px; line-height: 1; padding: 0 2px; cursor: pointer; }

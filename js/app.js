@@ -1,9 +1,9 @@
 // Faith & Fitness: the whole user interface.
 // The app renders HTML strings from the current state and handles clicks
 // through `data-act` attributes, so there is no framework to learn.
-import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.7';
-import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.7';
-import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.7';
+import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.8';
+import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.8';
+import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.8';
 
 const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -23,7 +23,7 @@ const ui = {
 // ---------- helpers ----------
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Bump this, the ?v= tags in index.html and the imports, and VERSION in sw.js when releasing, so browsers load the new files.
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.8';
 const persist = () => save(S);
 const set = patch => { Object.assign(ui, patch); render(); };
 const update = fn => { fn(S); persist(); render(); };
@@ -267,7 +267,9 @@ function viewPlan() {
   const plan = ensurePlan();
   const blocks = sortBlocks(plan[ui.pday]);
   const addOpts = [['workout', 'Workout', 'Body'], ...(faith() ? [['bible', 'Bible reading', 'Spirit'], ['prayer', 'Prayer', 'Spirit']] : []),
-    ['reflection', 'Reflection', motivation() ? 'Mindset' : 'Spirit'], ['skill', 'Skill practice', 'Mind'], ['custom', 'Rest', 'Body'], ['custom', 'Free time', 'Other']];
+    ['reflection', 'Reflection', motivation() ? 'Mindset' : 'Spirit'], ['skill', 'Skill practice', 'Mind']];
+  const mine = S.customBlocks || [];
+  const editing = !!ui.editBlocks;
   return `<main class="screen" aria-label="Plan">
     <div class="row-between"><h1>Plan</h1><button class="btn secondary" style="min-height:40px" data-act="openGoals" data-arg="plan">Edit goals</button></div>
     <div class="days">${DAY_NAMES.map((n, i) => `<button class="${ui.pday === i ? 'on' : ''}" data-act="pday" data-arg="${i}" aria-label="${n}" aria-pressed="${ui.pday === i}"><span style="font-size:13px;font-weight:600">${DAY_SHORT[i]}</span><span style="font-size:11px;opacity:.75">${plan[i].length}</span></button>`).join('')}</div>
@@ -278,9 +280,17 @@ function viewPlan() {
         <button class="icon-btn" data-act="removeBlock" data-arg="${esc(b.id)}" aria-label="Remove ${esc(b.label)}" style="font-size:22px;color:var(--quiet)">\u00d7</button></div>`).join('')}
       ${blocks.length ? '' : '<p class="muted">Nothing planned for this day.</p>'}
     </div>
-    <div class="muted small">Add a block</div>
-    <div class="chips">${addOpts.map(([kind, label, area]) => `<button class="chip" data-act="addBlock" data-arg="${kind}|${label}|${area}">+ ${label}</button>`).join('')}</div>
-    <button class="btn secondary" data-act="copyDay">Copy ${DAY_NAMES[ui.pday]} to every weekday</button>
+    <div class="row-between"><span class="muted small">Add a block</span>${mine.length ? `<button class="btn link" style="min-height:32px" data-act="editBlocks">${editing ? 'Done' : 'Edit my blocks'}</button>` : ''}</div>
+    <div class="chips" aria-label="Add a block">${editing ? '' : addOpts.map(([kind, label, area]) => `<button class="chip" data-act="addBlock" data-arg="${kind}|${label}|${area}">+ ${label}</button>`).join('')}
+      ${mine.map((n, i) => editing
+        ? `<span class="chip on" style="display:inline-flex;align-items:center;gap:6px">${esc(n)}<button class="chip-x" data-act="deleteCustomBlock" data-arg="${i}" aria-label="Delete ${esc(n)}">\u00d7</button></span>`
+        : `<button class="chip" data-act="addCustomBlock" data-arg="${i}">+ ${esc(n)}</button>`).join('')}
+      ${editing ? (mine.length ? '' : '<span class="muted small">No saved blocks.</span>') : `<button class="chip custom" data-act="toggleCustom" data-arg="block">${ui.customOpen.block ? 'Cancel' : '+ Custom'}</button>`}</div>
+    ${editing ? '<p class="muted small" style="margin:0">Deleting a saved block only removes it from this list. Blocks already in your Plan stay until you remove them.</p>' : ''}
+    ${ui.customOpen.block && !editing ? `<div style="display:flex;gap:6px"><label style="flex:1;display:flex"><span class="sr-only">Block name, like Dinner</span>
+      <input class="input" placeholder="Block name, like Dinner" value="${esc(ui.typed.block || '')}" data-in="typed" data-arg="block" data-key="typed-block"></label>
+      <button class="btn" style="min-height:44px" data-act="addCustom" data-arg="block">Add</button></div>` : ''}
+    <button class="btn secondary" data-act="copyDay">Copy ${DAY_NAMES[ui.pday]} to other weekdays</button>
   </main>`;
 }
 
@@ -288,6 +298,7 @@ function blockSheet(id) {
   const b = ensurePlan()[ui.pday].find(x => x.id === id);
   if (!b) return '';
   return sheetWrap(`<div class="label">${DAY_NAMES[ui.pday]} \u00b7 ${esc(b.area)}</div><h2>${esc(b.label)}</h2>
+    ${b.kind === 'custom' ? `<label class="field"><span>Name</span><input class="input" value="${esc(b.label)}" data-in="blockName" data-arg="${esc(id)}" data-key="block-name"></label>` : ''}
     <label class="field"><span>Start time (type it or use the picker)</span>
       <input class="input" type="time" style="font-size:20px;font-weight:600;min-height:52px" value="${esc(b.time)}" data-in="blockTime" data-arg="${esc(id)}" data-key="block-time"></label>
     <button class="btn" data-act="closeSheet">Done</button>
@@ -589,6 +600,15 @@ function render() {
   }
 }
 
+// Adds a block an hour after the day's last one, so it lands at the end of the list.
+function addBlockTo(s, kind, label, area) {
+  const day = s.plan[ui.pday];
+  const last = day.length ? Math.max(...day.map(b => toMinutes(b.time))) : 420;
+  const b = newBlock(kind, label, area, toHM(Math.min(1425, last + 60)));
+  day.push(b);
+  return b;
+}
+
 // ---------- actions ----------
 const actions = {
   tab: k => set({ tab: k, sheet: null, picking: false }),
@@ -629,7 +649,9 @@ const actions = {
     update(s => {
       if (key === 'plan') { if (!s.goals.readingPlans.includes(v)) s.goals.readingPlans.push(v); s.goals.readingPlan = v; }
       if (key === 'skill') { if (!s.goals.skillOptions.includes(v)) s.goals.skillOptions.push(v); if (!s.goals.skills.includes(v)) s.goals.skills.push(v); }
+      if (key === 'block') { s.customBlocks ||= []; if (!s.customBlocks.some(x => x.toLowerCase() === v.toLowerCase())) s.customBlocks.push(v); ui.sheet = 'block:' + addBlockTo(s, 'custom', v, 'Other').id; }
     });
+    if (key === 'block') toastMsg(`${v} added. Set its time`);
     set({ typed: { ...ui.typed, [key]: '' }, customOpen: { ...ui.customOpen, [key]: false } });
   },
   rebuild: () => {
@@ -649,11 +671,28 @@ const actions = {
   }),
   addBlock: arg => update(s => {
     const [kind, label, area] = arg.split('|');
-    const day = s.plan[ui.pday];
-    const last = day.length ? Math.max(...day.map(b => toMinutes(b.time))) : 420;
-    day.push(newBlock(kind, kind === 'skill' ? (s.goals.skills[0] || label) : label, area, toHM(Math.min(1425, last + 60))));
+    addBlockTo(s, kind, kind === 'skill' ? (s.goals.skills[0] || label) : label, area);
   }),
-  copyDay: () => { update(s => { const src = s.plan[ui.pday]; for (let d = 0; d < 5; d++) if (d !== ui.pday) { s.plan[d] = src.map(b => ({ ...newBlock(b.kind, b.label, b.area, b.time), ...(keyOf(b) ? { auto: keyOf(b), edited: true } : {}), ...(b.workoutId ? { workoutId: b.workoutId } : {}) })); s.planHidden[d] = [...(s.planHidden[ui.pday] || [])]; } }); toastMsg(`Copied ${DAY_NAMES[ui.pday]} to every weekday`); },
+  addCustomBlock: i => { const n = (S.customBlocks || [])[Number(i)]; if (!n) return; update(s => { ui.sheet = 'block:' + addBlockTo(s, 'custom', n, 'Other').id; }); toastMsg(`${n} added. Set its time`); },
+  editBlocks: () => set({ editBlocks: !ui.editBlocks, customOpen: { ...ui.customOpen, block: false } }),
+  deleteCustomBlock: i => update(s => { s.customBlocks.splice(Number(i), 1); }),
+  copyDay: () => {
+    const targets = [0, 1, 2, 3, 4].filter(d => d !== ui.pday && !S.goals.restDays.includes(d));
+    update(s => {
+      const src = s.plan[ui.pday];
+      targets.forEach(d => {
+        // Reuse the ids of matching blocks already on that day, so today's checkmarks stay.
+        const old = [...s.plan[d]];
+        const match = b => { const k = keyOf(b); const i = old.findIndex(o => (k ? keyOf(o) === k : o.kind === b.kind && o.label === b.label)); return i < 0 ? null : old.splice(i, 1)[0]; };
+        s.plan[d] = src.map(b => {
+          const o = match(b);
+          return { ...newBlock(b.kind, b.label, b.area, b.time), ...(o ? { id: o.id } : {}), ...(keyOf(b) ? { auto: keyOf(b), edited: true } : {}), ...(b.workoutId ? { workoutId: b.workoutId } : {}) };
+        });
+        s.planHidden[d] = [...(s.planHidden[ui.pday] || [])];
+      });
+    });
+    toastMsg(targets.length ? `Copied ${DAY_NAMES[ui.pday]} to ${targets.map(d => DAY_SHORT[d]).join(', ')}` : 'No other weekdays to copy to');
+  },
   // workouts
   wtab: k => set({ wtab: k }),
   eq: k => set({ eq: k, exLimit: 40 }),
@@ -731,6 +770,7 @@ const inputs = {
   q: v => { ui.q = v; ui.exLimit = 40; render(); },
   typed: (v, key) => { ui.typed[key] = v; },
   answer: (v, field) => { dayRecord(today()).answers[field] = v; persist(); },
+  blockName: (v, id) => { const b = S.plan[ui.pday].find(x => x.id === id); if (b && v.trim()) { b.label = v.trim(); persist(); } },
   blockTime: (v, id) => { if (!/^\d{2}:\d{2}$/.test(v)) return; update(s => { const b = s.plan[ui.pday].find(x => x.id === id); if (b) { b.time = v; b.edited = true; } }); },
   work: (v, arg) => { const [i, f] = arg.split('|'); if (v) { S.goals.work[Number(i)][f] = v; persist(); } },
   edName: v => { ui.editor.name = v; },

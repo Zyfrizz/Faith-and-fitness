@@ -174,6 +174,7 @@ test.describe('Saving goals keeps my Plan changes', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
     await page.getByRole('button', { name: 'Remove Prayer' }).click();
     await page.getByRole('button', { name: '+ Free time' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
 
     await page.getByRole('button', { name: 'Edit goals' }).click();
     const skills = page.getByRole('region', { name: 'Skills to practice' });
@@ -198,6 +199,77 @@ test.describe('Saving goals keeps my Plan changes', () => {
     await page.getByRole('main', { name: 'Settings' }).getByRole('button', { name: 'Faith', exact: true }).click();
     await page.getByRole('button', { name: 'Back' }).first().click();
     await expect(page.getByRole('button', { name: 'Unmark Evening review' })).toBeVisible();
+  });
+});
+
+test.describe('Custom Plan blocks', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-22T10:00:00')); // a Tuesday
+    await finishSetup(page);
+    await page.getByRole('button', { name: 'Plan' }).click();
+    await page.getByRole('button', { name: 'Monday', exact: true }).click();
+  });
+
+  test('add a custom block like Dinner, reuse it, then delete it from the list', async ({ page }) => {
+    const plan = page.getByRole('main', { name: 'Plan' });
+    await plan.getByRole('button', { name: '+ Custom' }).click();
+    await page.getByPlaceholder('Block name, like Dinner').fill('Dinner');
+    await plan.getByRole('button', { name: 'Add', exact: true }).click();
+    // The time sheet opens so the time can be set right away.
+    await page.getByRole('dialog').locator('input[type="time"]').fill('19:00');
+    await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('button', { name: 'Change time for Dinner' })).toHaveText('7:00 PM');
+
+    // It is saved as a quick chip for other days.
+    await page.getByRole('button', { name: 'Wednesday', exact: true }).click();
+    await plan.getByRole('button', { name: '+ Dinner' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('button', { name: 'Remove Dinner' })).toHaveCount(1);
+
+    // Deleting the saved chip keeps the blocks already in the Plan.
+    await plan.getByRole('button', { name: 'Edit my blocks' }).click();
+    await plan.getByRole('button', { name: 'Delete Dinner' }).click();
+    await plan.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(plan.getByRole('button', { name: '+ Dinner' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Remove Dinner' })).toHaveCount(1);
+    await page.reload();
+    await page.getByRole('button', { name: 'Plan' }).click();
+    await page.getByRole('button', { name: 'Monday', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Remove Dinner' })).toHaveCount(1);
+  });
+
+  test('a custom block can be renamed', async ({ page }) => {
+    await page.getByRole('main', { name: 'Plan' }).getByRole('button', { name: '+ Free time' }).click();
+    await page.getByRole('dialog').getByLabel('Name').fill('Dinner with family');
+    await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('button', { name: 'Remove Dinner with family' })).toHaveCount(1);
+  });
+
+  test("copying a day to other weekdays keeps today's checkmarks", async ({ page }) => {
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await page.getByRole('button', { name: 'Mark Evening review' }).click();
+    await page.getByRole('button', { name: 'Plan' }).click();
+    await page.getByRole('button', { name: 'Monday', exact: true }).click();
+    await page.getByRole('button', { name: 'Copy Monday to other weekdays' }).click();
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Unmark Evening review' })).toBeVisible();
+  });
+});
+
+test.describe('Updating from an older version', () => {
+  test('a saved schedule from before custom blocks still loads', async ({ page }) => {
+    await finishSetup(page);
+    await page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('faith-fitness-v1'));
+      delete s.customBlocks;
+      s.plan[0].push({ id: 'custom-old', time: '19:00', kind: 'custom', label: 'Dinner', area: 'Other', auto: null });
+      localStorage.setItem('faith-fitness-v1', JSON.stringify(s));
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Plan' }).click();
+    await page.getByRole('button', { name: 'Monday', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Change time for Dinner' })).toHaveText('7:00 PM');
+    await expect(page.getByRole('main', { name: 'Plan' }).getByRole('button', { name: '+ Rest' })).toBeVisible();
   });
 });
 
@@ -301,7 +373,7 @@ test.describe('Daily content', () => {
   test('366 different verses and quotes, so none repeat within a year', async ({ page }) => {
     await page.goto('/');
     const counts = await page.evaluate(async () => {
-      const m = await import('./js/content.js?v=1.7');
+      const m = await import('./js/content.js?v=1.8');
       return {
         verses: m.VERSES.length, uniqueVerses: new Set(m.VERSES.map(v => v.ref)).size,
         quotes: m.QUOTES.length, uniqueQuotes: new Set(m.QUOTES.map(q => q.text)).size,
