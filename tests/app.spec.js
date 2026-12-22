@@ -43,13 +43,28 @@ test.describe('Today', () => {
     await expect(page.getByText('Quote of the day')).toBeVisible();
   });
 
-  test('a reflection answer shows up in Progress', async ({ page }) => {
+  test('reflection answers about the verse and the quote show up in Progress', async ({ page }) => {
     await page.locator('.task .open', { hasText: 'Reflection' }).click();
-    await page.getByRole('dialog').locator('textarea').fill('Walk at lunch');
-    await page.getByRole('dialog').getByRole('button', { name: 'Mark done' }).click();
+    const sheet = page.getByRole('dialog');
+    await expect(sheet).toContainText('Verse of the day');
+    await expect(sheet).toContainText('Quote of the day');
+    await sheet.locator('textarea[data-arg="reflectionVerse"]').fill('Trust Him today');
+    await sheet.locator('textarea[data-arg="reflection"]').fill('Walk at lunch');
+    await sheet.getByRole('button', { name: 'Mark done' }).click();
     await page.getByRole('button', { name: 'Progress' }).click();
     await page.locator('.bars button.today').click();
+    await expect(page.getByRole('dialog')).toContainText('Trust Him today');
     await expect(page.getByRole('dialog')).toContainText('Walk at lunch');
+  });
+
+  test('times show next to tasks only when turned on in Settings', async ({ page }) => {
+    await expect(page.getByTestId('task-time')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('main', { name: 'Settings' }).getByRole('button', { name: 'On', exact: true }).click();
+    await page.getByRole('button', { name: 'Back' }).first().click();
+    await expect(page.getByTestId('task-time').first()).toHaveText(/\d{1,2}:\d{2} (AM|PM)/);
+    await page.reload();
+    await expect(page.getByTestId('task-time').first()).toBeVisible();
   });
 });
 
@@ -91,6 +106,24 @@ test.describe('Bible reading catch-up', () => {
     await expect(page.getByTestId('caught-up')).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: 'Unmark Bible reading' })).toBeVisible();
+  });
+});
+
+test.describe('Faith mode', () => {
+  test('has a reflection on the verse, and the Bible reading opens right in the app', async ({ page }) => {
+    await finishSetup(page, 'Faith');
+    await page.locator('.task .open', { hasText: 'Reflection' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Verse of the day');
+    await expect(page.getByRole('dialog')).not.toContainText('Quote of the day');
+    await page.getByRole('button', { name: 'Close' }).click();
+
+    await page.getByRole('button', { name: /^Bible reading/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /^Genesis 1/ }).click();
+    const sheet = page.getByRole('dialog');
+    await expect(sheet.getByRole('heading', { name: 'Genesis 1', exact: true })).toBeVisible();
+    await expect(sheet).toContainText('In the beginning God created the heaven and the earth.');
+    await sheet.getByRole('button', { name: 'Mark read' }).click();
+    await expect(page.getByTestId('caught-up')).toBeVisible();
   });
 });
 
@@ -180,6 +213,42 @@ test.describe('Workouts', () => {
     await expect(page.locator('.item .main', { hasText: 'Pushups' }).first()).toBeVisible();
   });
 
+  test('body area chips narrow the library', async ({ page }) => {
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    const count = async () => Number((await page.getByTestId('lib-count').textContent()).match(/\d+/)[0]);
+    const all = await count();
+    await page.getByRole('button', { name: 'Lower', exact: true }).click();
+    const lower = await count();
+    await page.getByRole('button', { name: 'Calves', exact: true }).click();
+    const calves = await count();
+    expect(lower).toBeLessThan(all);
+    expect(calves).toBeLessThan(lower);
+    expect(calves).toBeGreaterThan(0);
+  });
+
+  test('premade workouts can be filtered by body area and show per-leg reps', async ({ page }) => {
+    await page.getByRole('button', { name: 'Premade' }).click();
+    const list = page.getByRole('main', { name: 'Workouts' }).locator('.card');
+    await expect(list).toHaveCount(20);
+    await page.getByRole('button', { name: 'Core', exact: true }).click();
+    await expect(list).toHaveCount(4);
+    await page.getByRole('button', { name: 'Lower', exact: true }).click();
+    await page.getByRole('button', { name: /Lower body, no equipment/ }).click();
+    await expect(page.getByRole('dialog')).toContainText('3 x 10 each leg');
+  });
+
+  test('per side and timed switches change how reps read', async ({ page }) => {
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    await page.getByPlaceholder(/Search/).fill('pushups');
+    await page.getByRole('button', { name: 'Add Pushups', exact: true }).click();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByTestId('reps-text')).toHaveText('3 x 10');
+    await page.getByRole('button', { name: 'Per side' }).click();
+    await expect(page.getByTestId('reps-text')).toHaveText('3 x 10 each side');
+    await page.getByRole('button', { name: 'Timed (seconds)' }).click();
+    await expect(page.getByTestId('reps-text')).toHaveText('3 x 30 sec each side');
+  });
+
   test('build, save, and edit a workout', async ({ page }) => {
     await page.getByRole('button', { name: 'All', exact: true }).click();
     await page.getByPlaceholder(/Search/).fill('pushups');
@@ -232,7 +301,7 @@ test.describe('Daily content', () => {
   test('366 different verses and quotes, so none repeat within a year', async ({ page }) => {
     await page.goto('/');
     const counts = await page.evaluate(async () => {
-      const m = await import('./js/content.js?v=1.4');
+      const m = await import('./js/content.js?v=1.5');
       return {
         verses: m.VERSES.length, uniqueVerses: new Set(m.VERSES.map(v => v.ref)).size,
         quotes: m.QUOTES.length, uniqueQuotes: new Set(m.QUOTES.map(q => q.text)).size,

@@ -38,7 +38,8 @@ export function buildDay(goals, mode, d) {
   if (workoutDays(goals).includes(d)) add(WORKOUT_TIME[goals.workoutTime] ?? 360, 'workout', 'Workout', 'Body');
   if (faith) add(morning ? 405 : 360, 'bible', 'Bible reading', 'Spirit');
   if (faith && goals.prayer) add(morning ? 420 : 375, 'prayer', 'Prayer', 'Spirit');
-  if (motivation && goals.reflection) add(morning ? 430 : 390, 'reflection', 'Reflection', 'Mindset');
+  // Every mode gets a reflection: faith mode reflects on the verse, motivation on the quote, both on each.
+  if (goals.reflection) add(morning ? 430 : 390, 'reflection', 'Reflection', motivation ? 'Mindset' : 'Spirit');
   if (work && work.on) add(toMinutes(work.start), 'work', `Work until ${formatTime(work.end)}`, 'Other');
   if (!rest) {
     const after = work && work.on ? toMinutes(work.end) + 30 : 0;

@@ -1,9 +1,9 @@
 // Faith & Fitness: the whole user interface.
 // The app renders HTML strings from the current state and handles clicks
 // through `data-act` attributes, so there is no framework to learn.
-import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.4';
-import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.4';
-import { VERSES, QUOTES, REFLECTION_PROMPTS, PREMADE, EQUIPMENT, THEMES, readingFor } from './content.js?v=1.4';
+import { load, save, todayKey, addDays, parseKey, weekdayIndex, exportJson, importJson, defaultState } from './store.js?v=1.5';
+import { buildPlan, mergePlan, keyOf, sortBlocks, newBlock, formatTime, toMinutes, toHM, DAY_NAMES, DAY_SHORT } from './plan.js?v=1.5';
+import { VERSES, QUOTES, REFLECTION_PROMPTS, VERSE_PROMPTS, PREMADE, premadeItem, AREAS, FULL_BODY_CATEGORIES, EQUIPMENT, THEMES, readingFor, readingChapters, bookFile, chapterName } from './content.js?v=1.5';
 
 const IMAGE_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -15,7 +15,7 @@ let EX_BY_ID = new Map();
 const today = () => todayKey();
 const ui = {
   tab: 'today', view: S.setupDone ? null : 'welcome', sheet: null,
-  wtab: 'lib', q: '', eq: 'mine', exLimit: 40, draft: [], editor: null, picking: false,
+  wtab: 'lib', q: '', eq: 'mine', area: 'all', sub: 'all', preArea: 'all', exLimit: 40, draft: [], editor: null, picking: false,
   pday: weekdayIndex(today()), assignDay: weekdayIndex(today()),
   progView: 'week', monthOff: 0, quoteIdx: 0, customOpen: {}, typed: {}, resetArmed: false, toast: ''
 };
@@ -23,7 +23,7 @@ const ui = {
 // ---------- helpers ----------
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Bump this and the ?v= tags in index.html and the imports when releasing, so browsers load the new files.
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const persist = () => save(S);
 const set = patch => { Object.assign(ui, patch); render(); };
 const update = fn => { fn(S); persist(); render(); };
@@ -53,7 +53,7 @@ function toastMsg(msg) {
 
 // ---------- workouts ----------
 function allWorkouts() {
-  return [...S.workouts.map(w => ({ ...w, mine: true })), ...PREMADE.map(p => ({ id: p.id, name: p.name, items: p.items.map(exId => ({ exId, sets: 3, reps: 10, weight: 0, rest: 60 })) }))];
+  return [...S.workouts.map(w => ({ ...w, mine: true })), ...PREMADE.map(p => ({ id: p.id, name: p.name, items: p.items.map(premadeItem) }))];
 }
 const workoutById = id => allWorkouts().find(w => w.id === id);
 function defaultWorkoutFor(key) {
@@ -76,8 +76,34 @@ function itemsFor(key) {
       else note = readingFor(S.goals.readingPlan, Math.max(0, daysBetween(readingState().start, key)));
     }
     if (b.kind === 'workout') { const w = workoutForBlock(b, key); label = `Workout: ${w.name}`; note = `${w.items.length} exercises`; }
-    return { id: b.id, kind: b.kind, label, area: b.area, note };
+    return { id: b.id, kind: b.kind, label, area: b.area, note, time: b.time };
   });
+}
+
+// ---------- bible text ----------
+// Each book is a separate file, loaded the first time it is opened.
+const BIBLE = new Map();
+function loadBook(book) {
+  if (BIBLE.has(book)) return;
+  BIBLE.set(book, null);
+  fetch(bookFile(book)).then(r => r.json()).then(d => { BIBLE.set(book, d); render(); })
+    .catch(() => { BIBLE.delete(book); });
+}
+function readSheet(n) {
+  n = Number(n);
+  const chapters = readingChapters(S.goals.readingPlan, n);
+  const isRead = readingState().read.includes(n);
+  const text = chapters.map(([book, ch]) => {
+    loadBook(book);
+    const data = BIBLE.get(book);
+    const verses = data ? data[ch - 1] : null;
+    return `<section class="chapter" aria-label="${esc(chapterName(book, ch))}"><h3>${esc(chapterName(book, ch))}</h3>
+      ${verses ? `<p class="scripture">${verses.map((v, i) => `<sup>${i + 1}</sup>${esc(v)}`).join(' ')}</p>` : '<p class="muted">Loading\u2026</p>'}</section>`;
+  }).join('');
+  return sheetWrap(`<button class="back" data-act="openBible">${icon.back}Back</button>
+    <div class="label">Day ${n + 1} \u00b7 King James Version</div><h2>${esc(readingLabel(n))}</h2>
+    ${chapters.length ? text : `<p class="body">Open ${esc(S.goals.readingPlan)} in your Bible, then mark it read here.</p>`}
+    ${isRead ? '<p class="muted" data-testid="read-done">\u2713 Marked read</p>' : `<button class="btn" data-act="readOne" data-arg="${n}" data-next="bible">Mark read</button>`}`);
 }
 
 // ---------- bible reading progress ----------
@@ -139,7 +165,7 @@ function dayRecord(key) {
 function syncToday() {
   const key = today();
   const rec = dayRecord(key);
-  const items = itemsFor(key).map(({ id, kind, label, area, note }) => ({ id, kind, label, area, note }));
+  const items = itemsFor(key).map(({ id, kind, label, area, note, time }) => ({ id, kind, label, area, note, time }));
   const wasDone = JSON.stringify(rec.done);
   syncBibleDone(rec, items);
   if (JSON.stringify(items) !== JSON.stringify(rec.items) || wasDone !== JSON.stringify(rec.done)) { rec.items = items; persist(); }
@@ -175,7 +201,7 @@ function viewToday() {
     <div class="list" role="list">
       ${items.map(i => { const d = !!rec.done[i.id]; return `<div class="task" role="listitem">
         <button class="check" data-act="toggleDone" data-arg="${esc(i.id)}" aria-label="${d ? 'Unmark' : 'Mark'} ${esc(i.label)}" aria-pressed="${d}"><span class="box${d ? ' on' : ''}">${d ? '\u2713' : ''}</span></button>
-        <button class="open" data-act="openTask" data-arg="${esc(i.id)}"><span class="${d ? 'done-text' : ''}">${esc(i.label)}${i.kind === 'bible' && behindText(readingsDue()) ? ` <span class="behind" data-testid="behind">${behindText(readingsDue())}</span>` : ''}</span><span style="display:flex;align-items:center;gap:8px"><span class="area">${esc(i.area)}</span>${icon.chev}</span></button>
+        <button class="open" data-act="openTask" data-arg="${esc(i.id)}"><span class="${d ? 'done-text' : ''}">${S.showTimes && i.time ? `<span class="task-time" data-testid="task-time">${formatTime(i.time)}</span>` : ''}${esc(i.label)}${i.kind === 'bible' && behindText(readingsDue()) ? ` <span class="behind" data-testid="behind">${behindText(readingsDue())}</span>` : ''}</span><span style="display:flex;align-items:center;gap:8px"><span class="area">${esc(i.area)}</span>${icon.chev}</span></button>
       </div>`; }).join('')}
       ${items.length ? '' : '<p class="muted">Nothing planned today. Add blocks in Plan.</p>'}
     </div>
@@ -194,8 +220,8 @@ function taskSheet(id) {
     const due = readingsDue();
     const bt = behindText(due);
     body = due.length
-      ? `<p class="body">${bt ? `You're <strong>${bt}</strong>. Read these in order to catch up:` : "Today's reading:"}</p>
-        <div class="list">${due.map(n => `<div class="hist-item row-between"><span><strong>${esc(readingLabel(n))}</strong><br><span class="muted small">Day ${n + 1}${n === due[due.length - 1] && !bt.startsWith(String(due.length)) ? ', today' : ''}</span></span>
+      ? `<p class="body">${bt ? `You're <strong>${bt}</strong>. Read these in order to catch up:` : "Today's reading:"} <span class="muted">Tap a reading to read it here.</span></p>
+        <div class="list">${due.map(n => `<div class="hist-item row-between"><span><button class="link-btn" data-act="openRead" data-arg="${n}"><strong>${esc(readingLabel(n))}</strong></button><br><span class="muted small">Day ${n + 1}${n === due[due.length - 1] && !bt.startsWith(String(due.length)) ? ', today' : ''}</span></span>
           <button class="btn secondary" style="min-height:36px" data-act="readOne" data-arg="${n}" aria-label="Mark ${esc(readingLabel(n))} read">Mark read</button></div>`).join('')}</div>
         <p class="muted small">Plan: ${esc(S.goals.readingPlan)}</p>`
       : `<p class="body" data-testid="caught-up">\u2713 You're caught up. Today's reading is done.</p><p class="muted small">Plan: ${esc(S.goals.readingPlan)}</p>`;
@@ -204,15 +230,25 @@ function taskSheet(id) {
   if (item.kind === 'workout') {
     const block = ensurePlan()[weekdayIndex(key)].find(b => b.id === id);
     const w = workoutForBlock(block, key);
-    body = `<div class="list">${w.items.map(it => `<div class="hist-item"><span><strong>${esc(exName(it.exId))}</strong><br><span class="muted">${it.sets} x ${it.reps}${it.weight ? `, ${it.weight} lb` : ''}, rest ${it.rest} sec</span></span></div>`).join('')}</div>
+    body = `<div class="list">${w.items.map(it => `<div class="hist-item"><span><strong>${esc(exName(it.exId))}</strong><br><span class="muted">${repsText(it)}${it.weight ? `, ${it.weight} lb` : ''}, rest ${it.rest} sec</span></span></div>`).join('')}</div>
       <button class="btn secondary" data-act="goWorkouts">Change workout</button>`;
   }
   if (item.kind === 'skill') body = `<p class="body">Practice ${esc(item.label)} for about 30 minutes.</p>`;
   if (item.kind === 'reflection') {
-    const q = pickDaily(QUOTES, key);
-    body = `<p class="body">\u201c${esc(q.text)}\u201d <span class="muted">${esc(q.ref)}</span></p>
-      <label class="field"><span>${esc(pickDaily(REFLECTION_PROMPTS, key))}</span>
-      <textarea class="input" data-in="answer" data-arg="reflection" data-key="answer-reflection">${esc(rec.answers.reflection || '')}</textarea></label>`;
+    const parts = [];
+    if (faith()) {
+      const v = pickDaily(VERSES, key);
+      parts.push(`<div class="card quote-card"><div class="label">Verse of the day</div><div class="body">\u201c${esc(v.text)}\u201d</div><span class="muted small">${esc(v.ref)} (KJV)</span></div>
+        <label class="field"><span>${esc(pickDaily(VERSE_PROMPTS, key))}</span>
+        <textarea class="input" data-in="answer" data-arg="reflectionVerse" data-key="answer-reflectionVerse">${esc(rec.answers.reflectionVerse || '')}</textarea></label>`);
+    }
+    if (motivation()) {
+      const q = pickDaily(QUOTES, key);
+      parts.push(`<div class="card quote-card"><div class="label">Quote of the day</div><div class="body">\u201c${esc(q.text)}\u201d</div><span class="muted small">${esc(q.ref)}</span></div>
+        <label class="field"><span>${esc(pickDaily(REFLECTION_PROMPTS, key))}</span>
+        <textarea class="input" data-in="answer" data-arg="reflection" data-key="answer-reflection">${esc(rec.answers.reflection || '')}</textarea></label>`);
+    }
+    body = parts.join('');
   }
   if (item.kind === 'review') {
     const e = rec.answers.energy || 0;
@@ -231,7 +267,7 @@ function viewPlan() {
   const plan = ensurePlan();
   const blocks = sortBlocks(plan[ui.pday]);
   const addOpts = [['workout', 'Workout', 'Body'], ...(faith() ? [['bible', 'Bible reading', 'Spirit'], ['prayer', 'Prayer', 'Spirit']] : []),
-    ...(motivation() ? [['reflection', 'Reflection', 'Mindset']] : []), ['skill', 'Skill practice', 'Mind'], ['custom', 'Rest', 'Body'], ['custom', 'Free time', 'Other']];
+    ['reflection', 'Reflection', motivation() ? 'Mindset' : 'Spirit'], ['skill', 'Skill practice', 'Mind'], ['custom', 'Rest', 'Body'], ['custom', 'Free time', 'Other']];
   return `<main class="screen" aria-label="Plan">
     <div class="row-between"><h1>Plan</h1><button class="btn secondary" style="min-height:40px" data-act="openGoals" data-arg="plan">Edit goals</button></div>
     <div class="days">${DAY_NAMES.map((n, i) => `<button class="${ui.pday === i ? 'on' : ''}" data-act="pday" data-arg="${i}" aria-label="${n}" aria-pressed="${ui.pday === i}"><span style="font-size:13px;font-weight:600">${DAY_SHORT[i]}</span><span style="font-size:11px;opacity:.75">${plan[i].length}</span></button>`).join('')}</div>
@@ -272,7 +308,7 @@ function viewGoals() {
     <div><h1>${welcome ? 'Set your goals' : 'Goals'}</h1><p class="muted" style="margin:6px 0 0">What you want to work on. The app builds your weekly Plan from these answers.</p></div>
     ${faith() ? group('Bible reading plan', 'Spirit', `<div class="chips">${G.readingPlans.map(p => chip(p, G.readingPlan === p, 'goal', 'readingPlan|' + p)).join('')}${customChip('plan')}</div>${custom('plan', 'Your own plan, like Gospel of John')}`) : ''}
     ${faith() ? group('Daily prayer time', 'Spirit', `<div class="chips">${chip('Yes', G.prayer, 'goalBool', 'prayer|1')}${chip('No', !G.prayer, 'goalBool', 'prayer|0')}</div>`) : ''}
-    ${motivation() ? group('Daily reflection', 'Mindset', `<div class="chips">${chip('Yes', G.reflection, 'goalBool', 'reflection|1')}${chip('No', !G.reflection, 'goalBool', 'reflection|0')}</div>`) : ''}
+    ${group('Daily reflection', faith() && !motivation() ? 'Spirit' : 'Mindset', `<div class="chips">${chip('Yes', G.reflection, 'goalBool', 'reflection|1')}${chip('No', !G.reflection, 'goalBool', 'reflection|0')}</div>`)}
     ${group('Workouts per week', 'Body', `<div class="chips">${[1, 2, 3, 4, 5, 6].map(n => chip(String(n), G.workoutsPerWeek === n, 'goalNum', 'workoutsPerWeek|' + n)).join('')}</div>`)}
     ${group('Best time to work out', 'Body', `<div class="chips">${[['morning', 'Morning'], ['lunch', 'Lunch'], ['evening', 'Evening']].map(([k, n]) => chip(n, G.workoutTime === k, 'goal', 'workoutTime|' + k)).join('')}</div>`)}
     ${group('Workout length', 'Body', `<div class="chips">${[20, 35, 50].map(n => chip(n + ' min', G.workoutLength === n, 'goalNum', 'workoutLength|' + n)).join('')}</div>`)}
@@ -300,7 +336,7 @@ function viewWelcome() {
   </main>`;
 }
 
-const modeHelp = () => ({ faith: 'Bible reading, prayer, and a verse of the day.', motivation: 'A quote of the day and a short reflection. The Spirit card becomes Mindset.', both: 'Verse and quote of the day, reading, prayer, and reflection.' }[S.mode]);
+const modeHelp = () => ({ faith: 'Bible reading, prayer, a verse of the day, and a reflection on it.', motivation: 'A quote of the day and a short reflection. The Spirit card becomes Mindset.', both: 'Verse and quote of the day, reading, prayer, and a reflection on each.' }[S.mode]);
 
 // ---------- settings ----------
 function viewSettings() {
@@ -309,6 +345,7 @@ function viewSettings() {
     <h1>Settings</h1>
     <div class="field"><span>Theme</span><div class="swatches">${Object.entries(THEMES).map(([k, t]) => `<button class="${S.theme === k ? 'on' : ''}" data-act="theme" data-arg="${k}" aria-pressed="${S.theme === k}" aria-label="${t.name} theme"><span class="dot" style="background:${t.swatch}"></span>${t.name}</button>`).join('')}</div></div>
     <div class="field"><span>Spirit content</span>${seg([['Faith', S.mode === 'faith', 'mode', 'faith'], ['Motivation', S.mode === 'motivation', 'mode', 'motivation'], ['Both', S.mode === 'both', 'mode', 'both']], 3)}<span class="muted small">${modeHelp()} Changing this updates your Plan and keeps your own changes.</span></div>
+    <div class="field"><span>Show times on Today</span><div class="chips">${chip('On', !!S.showTimes, 'showTimes', '1')}${chip('Off', !S.showTimes, 'showTimes', '0')}</div></div>
     <div class="list">
       <button class="item" data-act="openGoals" data-arg="settings" style="padding:0 16px;justify-content:space-between;background:transparent"><span>Goals</span><span class="muted small">Edit</span></button>
     </div>
@@ -328,26 +365,39 @@ function equipmentFilter() {
   if (ui.eq === 'mine') return e => S.goals.equipment.includes(e.equipment);
   return e => e.equipment === ui.eq;
 }
+const areaName = k => (AREAS.find(a => a[0] === k) || [k, 'All'])[1];
+function areaFilter() {
+  if (ui.area === 'all') return () => true;
+  if (ui.area === 'full') return e => FULL_BODY_CATEGORIES.includes(e.category);
+  const area = AREAS.find(a => a[0] === ui.area);
+  const subs = ui.sub === 'all' ? area[2] : area[2].filter(x => x[0] === ui.sub);
+  const muscles = subs.flatMap(x => x[2]);
+  return e => e.muscles.some(m => muscles.includes(m));
+}
 function viewWorkouts() {
   if (ui.editor && !ui.picking) return viewEditor();
   const tabs = seg([['Library', ui.wtab === 'lib', 'wtab', 'lib'], ['Premade', ui.wtab === 'pre', 'wtab', 'pre'], ['My workouts', ui.wtab === 'mine', 'wtab', 'mine']], 3);
   let body = '';
   if (ui.wtab === 'lib') {
     const qq = ui.q.trim().toLowerCase();
-    const f = equipmentFilter();
-    const shown = EX.filter(e => f(e) && (!qq || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(qq)));
+    const f = equipmentFilter(), af = areaFilter();
+    const shown = EX.filter(e => f(e) && af(e) && (!qq || (e.name + ' ' + e.muscles.join(' ')).toLowerCase().includes(qq)));
     const inSet = id => ui.picking && ui.editor ? ui.editor.items.some(x => x.exId === id) : ui.draft.includes(id);
     body = `<label class="field"><span class="sr-only">Search exercises</span><input class="input" type="search" placeholder="Search ${EX.length || 800} exercises" value="${esc(ui.q)}" data-in="q" data-key="search"></label>
-      <div class="chips scroll">${[['mine', 'My equipment'], ['all', 'All'], ...EQUIPMENT].map(([k, n]) => chip(n, ui.eq === k, 'eq', k)).join('')}</div>
+      <div class="chips scroll" aria-label="Equipment">${[['mine', 'My equipment'], ['all', 'All'], ...EQUIPMENT].map(([k, n]) => chip(n, ui.eq === k, 'eq', k)).join('')}</div>
+      <div class="chips scroll" aria-label="Body area">${[['all', 'All areas'], ...AREAS].map(([k, n]) => chip(n, ui.area === k, 'area', k)).join('')}</div>
+      ${ui.area !== 'all' && AREAS.find(a => a[0] === ui.area)[2].length ? `<div class="chips scroll" aria-label="Muscles">${[['all', `All ${areaName(ui.area).toLowerCase()}`], ...AREAS.find(a => a[0] === ui.area)[2]].map(([k, n]) => chip(n, ui.sub === k, 'sub', k)).join('')}</div>` : ''}
       <div class="muted small" data-testid="lib-count">${EX.length ? `${shown.length} exercises` : 'Loading exercises\u2026'}</div>
       <div class="list">${shown.slice(0, ui.exLimit).map(e => { const on = inSet(e.id); return `<div class="item"><button class="main" data-act="openEx" data-arg="${esc(e.id)}"><span style="font-weight:500">${esc(e.name)}</span><span class="muted small">${esc(equipName(e.equipment))} \u00b7 ${esc(e.muscles.join(', '))}</span></button>
         <button class="side" data-act="toggleEx" data-arg="${esc(e.id)}" aria-label="${on ? 'Remove' : 'Add'} ${esc(e.name)}" aria-pressed="${on}">${on ? '\u2713' : '+'}</button></div>`; }).join('')}
       ${shown.length > ui.exLimit ? '<button class="btn secondary" data-act="moreEx">Show more</button>' : ''}</div>`;
   } else if (ui.wtab === 'pre') {
     const have = S.goals.equipment;
-    const sorted = [...PREMADE].sort((a, b) => Number(b.equipment.some(e => have.includes(e))) - Number(a.equipment.some(e => have.includes(e))));
-    body = `<p class="muted small" style="margin:0">Workouts that fit your equipment are listed first.</p><div class="list">${sorted.map(p => `<button class="card" style="text-align:left;display:flex;flex-direction:column;gap:4px" data-act="openPre" data-arg="${p.id}">
-      <strong>${esc(p.name)}</strong><span class="muted small">${p.items.length} exercises \u00b7 about ${p.minutes} min \u00b7 ${esc(p.equipment.map(equipName).join(', '))}</span></button>`).join('')}</div>`;
+    const list = PREMADE.filter(p => ui.preArea === 'all' || p.area === ui.preArea);
+    const sorted = [...list].sort((a, b) => Number(b.equipment.some(e => have.includes(e))) - Number(a.equipment.some(e => have.includes(e))));
+    body = `<div class="chips scroll" aria-label="Body area">${[['all', 'All'], ...AREAS].map(([k, n]) => chip(n, ui.preArea === k, 'preArea', k)).join('')}</div>
+      <p class="muted small" style="margin:0">Workouts that fit your equipment are listed first.</p><div class="list">${sorted.map(p => `<button class="card" style="text-align:left;display:flex;flex-direction:column;gap:4px" data-act="openPre" data-arg="${p.id}">
+      <strong>${esc(p.name)}</strong><span class="muted small">${esc(areaName(p.area))} \u00b7 ${p.items.length} exercises \u00b7 about ${p.minutes} min \u00b7 ${esc(p.equipment.map(equipName).join(', '))}</span></button>`).join('')}</div>`;
   } else {
     body = `<div class="list">${S.workouts.map((w, i) => `<div class="item"><button class="main" data-act="editMine" data-arg="${i}"><strong>${esc(w.name)}</strong><span class="muted small">${w.items.length} exercises \u00b7 ${w.items.reduce((n, x) => n + x.sets, 0)} sets \u00b7 tap to edit</span></button>
       <button class="side" style="font-size:13px;width:64px" data-act="openAssign" data-arg="${esc(w.id)}">Plan</button></div>`).join('')}
@@ -371,14 +421,19 @@ function viewEditor() {
     <label class="field"><span>Workout name</span><input class="input" style="font-weight:600;font-size:17px" value="${esc(ed.name)}" data-in="edName" data-key="ed-name"></label>
     <div class="list">${ed.items.map((it, i) => `<div class="card plain" style="padding:6px 6px 12px 14px;display:flex;flex-direction:column;gap:6px" data-testid="editor-item">
       <div class="row-between"><strong>${esc(exName(it.exId))}</strong><span><button class="icon-btn" data-act="moveUp" data-arg="${i}" aria-label="Move ${esc(exName(it.exId))} up">${icon.up}</button><button class="icon-btn" style="font-size:22px" data-act="removeItem" data-arg="${i}" aria-label="Remove ${esc(exName(it.exId))}">\u00d7</button></span></div>
-      <div class="steppers" style="padding-right:8px">${step(i, 'sets', 'Sets', it.sets)}${step(i, 'reps', 'Reps', it.reps)}${step(i, 'weight', 'Weight (lb)', it.weight || 'None')}${step(i, 'rest', 'Rest', it.rest + ' sec')}</div></div>`).join('')}
+      <div class="steppers" style="padding-right:8px">${step(i, 'sets', 'Sets', it.sets)}${step(i, 'reps', it.unit === 'sec' ? 'Seconds' : 'Reps', it.reps)}${step(i, 'weight', 'Weight (lb)', it.weight || 'None')}${step(i, 'rest', 'Rest', it.rest + ' sec')}</div>
+      <div class="chips"><button class="chip${it.side ? ' on' : ''}" data-act="toggleSide" data-arg="${i}" aria-pressed="${!!it.side}">Per side</button><button class="chip${it.unit === 'sec' ? ' on' : ''}" data-act="toggleUnit" data-arg="${i}" aria-pressed="${it.unit === 'sec'}">Timed (seconds)</button><span class="muted small" data-testid="reps-text">${repsText(it)}</span></div></div>`).join('')}
       <button class="btn dashed" data-act="addMore">+ Add exercises</button>
       ${ed.index >= 0 ? '<button class="btn link" data-act="deleteWorkout">Delete this workout</button>' : ''}</div>
   </main>`;
 }
 
 const STEP = { sets: [1, 1, 10], reps: [1, 1, 100], weight: [5, 0, 1000], rest: [15, 0, 600] };
-const newItem = exId => ({ exId, sets: 3, reps: 10, weight: 0, rest: 60 });
+// One-side moves (lunges, one-arm rows) count reps for each side. Holds (planks, stretches) count seconds.
+const ONE_SIDE = /one-arm|one_arm|one-leg|one_leg|single|alternat|lunge|split_squat|step_?-?up|side_bridge|side_plank|pistol|windmill|turkish|kickback|side_bend|concentration|russian_twist|monster_walk/i;
+const HOLD = /plank|side_bridge|hold|stretch|wall_sit/i;
+const newItem = exId => ({ exId, sets: 3, reps: HOLD.test(exId) ? 30 : 10, weight: 0, rest: 60, side: ONE_SIDE.test(exId), unit: HOLD.test(exId) ? 'sec' : 'reps' });
+const repsText = it => `${it.sets} x ${it.reps}${it.unit === 'sec' ? ' sec' : ''}${it.side ? (/lunge|squat|step|leg|kickback|pistol|walk/i.test(it.exId) ? ' each leg' : ' each side') : ''}`;
 
 function exSheet(id) {
   const e = EX_BY_ID.get(id);
@@ -393,8 +448,8 @@ function exSheet(id) {
 
 function preSheet(id) {
   const p = PREMADE.find(x => x.id === id);
-  return sheetWrap(`<div class="label">${p.items.length} exercises \u00b7 about ${p.minutes} min</div><h2>${esc(p.name)}</h2>
-    <div class="list">${p.items.map(x => `<div class="hist-item">${esc(exName(x))} <span class="muted small">3 x 10</span></div>`).join('')}</div>
+  return sheetWrap(`<div class="label">${esc(areaName(p.area))} \u00b7 ${p.items.length} exercises \u00b7 about ${p.minutes} min</div><h2>${esc(p.name)}</h2>
+    <div class="list">${p.items.map(premadeItem).map(x => `<div class="hist-item row-between"><span>${esc(exName(x.exId))}</span><span class="muted small" style="white-space:nowrap">${repsText(x)}</span></div>`).join('')}</div>
     <button class="btn" data-act="openAssign" data-arg="${p.id}">Add to Plan</button>
     <button class="btn secondary" data-act="copyPre" data-arg="${p.id}">Copy to My workouts and edit</button>`);
 }
@@ -461,7 +516,7 @@ function daySheet(key) {
   const rec = S.days[key];
   if (!rec) return '';
   const done = rec.items.filter(i => rec.done[i.id]).length;
-  const note = i => i.kind === 'reflection' ? (rec.answers.reflection ? `\u201c${rec.answers.reflection}\u201d` : 'No answer')
+  const note = i => i.kind === 'reflection' ? [rec.answers.reflectionVerse ? `Verse: \u201c${rec.answers.reflectionVerse}\u201d` : '', rec.answers.reflection ? `${rec.answers.reflectionVerse ? 'Quote: ' : ''}\u201c${rec.answers.reflection}\u201d` : ''].filter(Boolean).join(' ') || 'No answer'
     : i.kind === 'review' ? [rec.answers.energy ? `Energy ${rec.answers.energy}/5` : '', rec.answers.review || ''].filter(Boolean).join('. ') || 'Not filled in'
     : i.note || (rec.done[i.id] ? 'Done' : 'Not done');
   return sheetWrap(`<div class="label">${parseKey(key).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}${key === today() ? ' (today)' : ''}</div><h2>${done} of ${rec.items.length} done</h2>
@@ -475,6 +530,7 @@ function viewSheet() {
   if (!s) return '';
   const [kind, arg] = [s.slice(0, s.indexOf(':')), s.slice(s.indexOf(':') + 1)];
   if (kind === 'task') return taskSheet(arg);
+  if (kind === 'read') return readSheet(arg);
   if (kind === 'block') return blockSheet(arg);
   if (kind === 'ex') return exSheet(arg);
   if (kind === 'pre') return preSheet(arg);
@@ -521,6 +577,8 @@ const actions = {
     r.done[id] = !r.done[id];
   }),
   readOne: n => update(() => { markRead(Number(n)); const r = dayRecord(today()); syncBibleDone(r, r.items); }),
+  openRead: n => set({ sheet: 'read:' + n }),
+  openBible: () => { const it = dayRecord(today()).items.find(i => i.kind === 'bible'); set({ sheet: it ? 'task:' + it.id : null }); },
   openTask: id => set({ sheet: 'task:' + id }),
   energy: n => update(() => { dayRecord(today()).answers.energy = Number(n); }),
   goWorkouts: () => set({ tab: 'workouts', wtab: 'pre', sheet: null }),
@@ -583,7 +641,7 @@ const actions = {
   draftNext: () => set({ editor: { index: -1, id: null, name: `My workout ${S.workouts.length + 1}`, items: ui.draft.map(newItem) }, draft: [] }),
   newWorkout: () => set({ editor: { index: -1, id: null, name: `My workout ${S.workouts.length + 1}`, items: [] }, picking: true, wtab: 'lib' }),
   openPre: id => set({ sheet: 'pre:' + id }),
-  copyPre: id => { const p = PREMADE.find(x => x.id === id); set({ sheet: null, editor: { index: -1, id: null, name: `${p.name} (my version)`, items: p.items.map(newItem) } }); },
+  copyPre: id => { const p = PREMADE.find(x => x.id === id); set({ sheet: null, editor: { index: -1, id: null, name: `${p.name} (my version)`, items: p.items.map(premadeItem) } }); },
   editMine: i => { const w = S.workouts[Number(i)]; set({ editor: { index: Number(i), id: w.id, name: w.name, items: w.items.map(x => ({ ...x })) } }); },
   openAssign: id => set({ sheet: 'assign:' + id, assignDay: ui.pday }),
   assignDay: i => set({ assignDay: Number(i) }),
@@ -600,6 +658,12 @@ const actions = {
     toastMsg(`${w.name} added to ${DAY_NAMES[ui.assignDay]}`);
   },
   step: arg => { const [i, f, d] = arg.split('|'); const it = ui.editor.items[Number(i)]; const [by, lo, hi] = STEP[f]; it[f] = Math.min(hi, Math.max(lo, (it[f] || 0) + by * Number(d))); render(); },
+  toggleSide: i => { const it = ui.editor.items[Number(i)]; it.side = !it.side; render(); },
+  toggleUnit: i => { const it = ui.editor.items[Number(i)]; const sec = it.unit !== 'sec'; it.unit = sec ? 'sec' : 'reps'; it.reps = sec ? 30 : 10; render(); },
+  area: k => set({ area: k, sub: 'all', exLimit: 40 }),
+  sub: k => set({ sub: k, exLimit: 40 }),
+  preArea: k => set({ preArea: k }),
+  showTimes: v => update(s => { s.showTimes = v === '1'; }),
   moveUp: i => { i = Number(i); if (i > 0) { const a = ui.editor.items; [a[i - 1], a[i]] = [a[i], a[i - 1]]; render(); } },
   removeItem: i => { ui.editor.items.splice(Number(i), 1); render(); },
   addMore: () => set({ picking: true, wtab: 'lib' }),
@@ -655,6 +719,7 @@ document.addEventListener('click', e => {
   if (!fn) return;
   if (el.dataset.close) ui.sheet = null;
   fn(el.dataset.arg ?? '');
+  if (el.dataset.next === 'bible') actions.openBible();
 });
 document.addEventListener('input', e => {
   const el = e.target.closest('[data-in]');
